@@ -52,14 +52,14 @@ internal class ProviderSetupView(
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         setPadding(dp(15), dp(14), dp(15), dp(14))
         background = fieldBackground()
-        dropDownBackground = GradientDrawable().apply {
+        setDropDownBackgroundDrawable(GradientDrawable().apply {
             setColor(0xff202027.toInt())
             cornerRadius = dp(14).toFloat()
             setStroke(dp(1), 0xff393943.toInt())
-        }
+        })
     }
     private val baseUrl = editField("https://example.com/v1")
-    private val baseUrlBlock = LinearLayout(context).apply { orientation = VERTICAL }
+    private val baseUrlBlock = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val modelListButton = actionButton("دریافت فهرست مدل‌ها", primary = false)
     private val testButton = actionButton("تست API", primary = false)
     private val saveButton = actionButton("ذخیره و ادامه", primary = true)
@@ -104,7 +104,7 @@ internal class ProviderSetupView(
         content.addView(title("اتصال به هوش مصنوعی"), topMargin(5))
         content.addView(body("ارائه‌دهنده را انتخاب کن و با کلید API خودت متصل شو."), topMargin(8))
         val introCard = LinearLayout(context).apply {
-            orientation = VERTICAL
+            orientation = LinearLayout.VERTICAL
             background = cardBackground()
             setPadding(dp(15), dp(13), dp(15), dp(13))
             addView(sectionTitle("اتصال مستقل از حساب ChatGPT"))
@@ -150,11 +150,11 @@ internal class ProviderSetupView(
         content.addView(baseUrlBlock, topMargin(17))
 
         val statusCard = LinearLayout(context).apply {
-            orientation = VERTICAL
+            orientation = LinearLayout.VERTICAL
             background = cardBackground()
             setPadding(dp(15), dp(14), dp(15), dp(14))
             val header = LinearLayout(context).apply {
-                orientation = HORIZONTAL
+                orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 addView(statusDot, LinearLayout.LayoutParams(dp(24), -2))
                 addView(sectionTitle("وضعیت اتصال"), LinearLayout.LayoutParams(0, -2, 1f))
@@ -355,5 +355,6 @@ internal class ProviderSetupView(
         isFocusable = true
     }
 
+    private fun dp(value: Int) = context.dp(value)
     private fun topMargin(value: Int) = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(value) }
 }
