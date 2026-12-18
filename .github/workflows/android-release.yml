@@ -90,7 +90,7 @@ jobs:
             echo "version_code=$version_code"
             echo "tag=$tag"
             echo "apk_sha256=$(cut -d' ' -f1 dist/joyride.apk.sha256)"
-            echo "cert_sha256=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' apksigner.txt | head -n1)"
+            echo "cert_sha256=$(grep -i 'certificate SHA-256 digest:' apksigner.txt | head -n1 | sed 's/^.*digest: //' | tr '[:lower:]' '[:upper:]')"
           } >> "$GITHUB_OUTPUT"
 
       - name: Upload APK artifact
