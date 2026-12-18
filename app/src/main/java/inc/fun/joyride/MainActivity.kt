@@ -41,7 +41,7 @@ class MainActivity : ComponentActivity() {
     private val authTab = AuthTabIntent.registerActivityResultLauncher(this) { result ->
         if (result.resultCode == AuthTabIntent.RESULT_CANCELED) cancelCallback?.invoke()
     }
-    private enum class Page { WELCOME, SIGN_IN, ACCESS, HOME }
+    private enum class Page { WELCOME, SIGN_IN, PROVIDERS, ACCESS, HOME }
     private val login by lazy { ChatLogin(applicationContext) }
     private val providers by lazy { AiProviderStore(applicationContext) }
     private val authenticated get() = providers.isSignedIn(login.signedIn)
@@ -52,6 +52,7 @@ class MainActivity : ComponentActivity() {
     // A service can still be enabled while Android is rebinding it after an update.
     private val controlsEnabled get() = connected || isServiceEnabled(contentResolver, controls)
     private val controlsWait = ControlsWait()
+    private val providerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val main = Handler(Looper.getMainLooper())
     private val reconnectTimeout = Runnable { refresh() }
     private val back = OnBackInvokedCallback { goBack() }
@@ -59,6 +60,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var pages: FrameLayout
     private val current get() = pages.getChildAt(pages.childCount - 1)
     private lateinit var page: Page
+    private var providerReturnPage = Page.SIGN_IN
     private var unwrapped = false
     private var awaitingLogin = false
     private enum class AccessStep { INTRO, GUIDE, RETRY }
@@ -89,6 +91,7 @@ class MainActivity : ComponentActivity() {
         unwrapped = state?.getBoolean("unwrapped") == true
         awaitingLogin = state?.getBoolean("awaitingLogin") ?: signing
         accessStep = state?.getString("accessStep")?.let(AccessStep::valueOf) ?: AccessStep.INTRO
+        providerReturnPage = state?.getString("providerReturnPage")?.let(Page::valueOf) ?: Page.SIGN_IN
         pendingStart = state?.getBoolean("pendingStart") == true
         controlsWait.deadline = state?.getLong("controlsDeadline") ?: 0L
         accessDenied = state?.getBoolean("accessDenied") == true
@@ -110,6 +113,7 @@ class MainActivity : ComponentActivity() {
         out.putBoolean("unwrapped", (current as? WelcomeView)?.unwrapped ?: unwrapped)
         out.putBoolean("awaitingLogin", awaitingLogin)
         out.putString("accessStep", accessStep.name)
+        out.putString("providerReturnPage", providerReturnPage.name)
         out.putBoolean("accessDenied", accessDenied)
         out.putBoolean("widgetStart", widgetStart)
         out.putBoolean("pendingStart", pendingStart)
@@ -131,6 +135,38 @@ class MainActivity : ComponentActivity() {
                 show(Page.SIGN_IN)
             }
             Page.SIGN_IN -> SetupView(this, false, ::goBack, ::signIn, ::showOtherProviders) {}
+            Page.PROVIDERS -> ProviderSetupView(
+                context = this,
+                initialProvider = providers.activeProvider().takeIf { it != AiProviderStore.Provider.CHATGPT }
+                    ?: AiProviderStore.Provider.GEMINI,
+                savedConfig = providers::savedConfig,
+                onBack = ::goBack,
+                onSave = { config ->
+                    runCatching {
+                        providers.save(config)
+                        accessDenied = false
+                        awaitingLogin = false
+                        signInError = null
+                        show(if (providerReturnPage == Page.HOME) Page.HOME else Page.ACCESS)
+                    }.onFailure {
+                        Toast.makeText(this, "ذخیره تنظیمات انجام نشد.", Toast.LENGTH_LONG).show()
+                    }
+                },
+                onTest = { config, result ->
+                    providerScope.launch {
+                        runCatching { AiProviderClient.testConnection(config) }
+                            .onSuccess { result(true, it) }
+                            .onFailure { failure -> result(false, "API پاسخ نداد: ${failure.message ?: "خطای ناشناخته"}") }
+                    }
+                },
+                onLoadModels = { provider, apiKey, result ->
+                    providerScope.launch {
+                        runCatching { AiProviderClient.listModels(provider, apiKey) }
+                            .onSuccess { result(it, null) }
+                            .onFailure { failure -> result(null, failure.message ?: "دریافت مدل‌ها ناموفق بود.") }
+                    }
+                }
+            )
             Page.ACCESS -> SetupView(this, true, ::goBack, ::enableAccess, {}, ::skip)
             Page.HOME -> HomeView(this, {
                 if (live) SkydiveForeground.active?.end() else startVoice()
@@ -147,7 +183,7 @@ class MainActivity : ComponentActivity() {
         }
         container.scrollTo(0, 0)
         onBackInvokedDispatcher.unregisterOnBackInvokedCallback(back)
-        if (next == Page.SIGN_IN || next == Page.ACCESS)
+        if (next == Page.SIGN_IN || next == Page.PROVIDERS || next == Page.ACCESS)
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back)
         refresh()
     }
@@ -155,6 +191,7 @@ class MainActivity : ComponentActivity() {
     private fun goBack() {
         when (page) {
             Page.SIGN_IN -> { unwrapped = true; show(Page.WELCOME) }
+            Page.PROVIDERS -> show(providerReturnPage)
             Page.ACCESS -> {
                 if (accessStep != AccessStep.INTRO && controlsEnabled) return finishSetup()
                 when (accessStep) {
@@ -264,110 +301,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showOtherProviders() {
-        val initialProvider = providers.activeProvider().takeIf { it != AiProviderStore.Provider.CHATGPT }
-            ?: AiProviderStore.Provider.GEMINI
-        val saved = providers.savedConfig(initialProvider)
-        val labels = listOf(
-            AiProviderStore.label(AiProviderStore.Provider.GEMINI),
-            AiProviderStore.label(AiProviderStore.Provider.OPENROUTER),
-            AiProviderStore.label(AiProviderStore.Provider.ZOOMJO),
-            AiProviderStore.label(AiProviderStore.Provider.CUSTOM)
-        )
-        val kinds = listOf(AiProviderStore.Provider.GEMINI, AiProviderStore.Provider.OPENROUTER,
-            AiProviderStore.Provider.ZOOMJO, AiProviderStore.Provider.CUSTOM)
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), dp(4))
-        }
-        fun field(hintText: String, value: String = "", secret: Boolean = false) = EditText(this).apply {
-            hint = hintText
-            setText(value)
-            setSingleLine(true)
-            textSize = 15f
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            inputType = if (secret) android.text.InputType.TYPE_CLASS_TEXT or
-                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD else android.text.InputType.TYPE_CLASS_TEXT
-        }
-        val providerPicker = Spinner(this).apply {
-            adapter = android.widget.ArrayAdapter(this@MainActivity,
-                android.R.layout.simple_spinner_dropdown_item, labels)
-            setSelection(kinds.indexOf(initialProvider).takeIf { it >= 0 } ?: 0)
-        }
-        val keyField = field("API Key", saved?.apiKey.orEmpty(), secret = true)
-        val modelField = field("Model ID", saved?.model ?: AiProviderStore.defaultModel(kinds[providerPicker.selectedItemPosition]))
-        val urlField = field("API Base URL (HTTPS)", saved?.baseUrl.orEmpty())
-        val privacyLabel = TextView(this).apply {
-            text = "تصویر صفحه و متن فرمان‌های صوتی به سرویس انتخاب‌شده ارسال می‌شود. کلید API روی دستگاه رمزگذاری می‌شود؛ هنگام نمایش اطلاعات خصوصی از کنترل استفاده نکن."
-            textSize = 12f
-            setTextColor(0xffa1a1a6.toInt())
-            setPadding(dp(2), dp(2), dp(2), dp(8))
-        }
-        val urlLabel = TextView(this).apply {
-            text = "آدرس API فقط برای ZoomJo و API سفارشی لازم است. این دو باید با OpenAI Chat Completions و ورودی تصویر سازگار باشند."
-            textSize = 12f
-            setTextColor(0xffa1a1a6.toInt())
-            setPadding(dp(2), dp(4), dp(2), dp(8))
-        }
-        layout.addView(TextView(this).apply { text = "پلتفرم"; textSize = 13f })
-        layout.addView(providerPicker, LinearLayout.LayoutParams(-1, dp(48)))
-        layout.addView(privacyLabel)
-        layout.addView(TextView(this).apply { text = "کلید API"; textSize = 13f; setPadding(0, dp(10), 0, 0) })
-        layout.addView(keyField, LinearLayout.LayoutParams(-1, dp(52)))
-        layout.addView(TextView(this).apply { text = "مدل"; textSize = 13f; setPadding(0, dp(10), 0, 0) })
-        layout.addView(modelField, LinearLayout.LayoutParams(-1, dp(52)))
-        layout.addView(urlLabel)
-        layout.addView(urlField, LinearLayout.LayoutParams(-1, dp(52)))
-        fun updateProviderFields(loadSaved: Boolean) {
-            val kind = kinds[providerPicker.selectedItemPosition]
-            if (loadSaved) {
-                val config = providers.savedConfig(kind)
-                keyField.setText(config?.apiKey.orEmpty())
-                modelField.setText(config?.model ?: AiProviderStore.defaultModel(kind))
-                urlField.setText(config?.baseUrl.orEmpty())
-            }
-            val needsUrl = kind == AiProviderStore.Provider.ZOOMJO || kind == AiProviderStore.Provider.CUSTOM
-            urlLabel.visibility = if (needsUrl) View.VISIBLE else View.GONE
-            urlField.visibility = if (needsUrl) View.VISIBLE else View.GONE
-        }
-        providerPicker.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
-            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) = updateProviderFields(true)
-        }
-        updateProviderFields(false)
-        val scroll = ScrollView(this).apply { addView(layout) }
-        val dialog = AlertDialog.Builder(this).setTitle("روش‌های دیگر")
-            .setView(scroll)
-            .setNegativeButton("انصراف", null)
-            .setPositiveButton("ذخیره و ادامه", null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val kind = kinds[providerPicker.selectedItemPosition]
-                val apiKey = keyField.text.toString().trim()
-                val model = modelField.text.toString().trim()
-                val baseUrl = urlField.text.toString().trim().trimEnd('/')
-                val needsUrl = kind == AiProviderStore.Provider.ZOOMJO || kind == AiProviderStore.Provider.CUSTOM
-                val validUrl = runCatching {
-                    val parsed = java.net.URL(baseUrl)
-                    parsed.protocol.equals("https", true) && parsed.host.isNotBlank() &&
-                        parsed.userInfo == null && parsed.query == null && parsed.ref == null
-                }.getOrDefault(false)
-                when {
-                    apiKey.isBlank() -> keyField.error = "API Key را وارد کن"
-                    model.isBlank() -> modelField.error = "شناسه مدل را وارد کن"
-                    needsUrl && !validUrl -> urlField.error = "یک آدرس HTTPS معتبر وارد کن"
-                    else -> runCatching {
-                        providers.save(AiProviderStore.Config(kind, apiKey, model, baseUrl))
-                        accessDenied = false
-                        awaitingLogin = false
-                        signInError = null
-                        dialog.dismiss()
-                        show(Page.ACCESS)
-                    }.onFailure { keyField.error = "ذخیره اطلاعات انجام نشد" }
-                }
-            }
-        }
-        dialog.show()
+        providerReturnPage = Page.SIGN_IN
+        show(Page.PROVIDERS)
     }
 
     private fun signIn() {
@@ -528,6 +463,11 @@ class MainActivity : ComponentActivity() {
                 true
             }
         }
+        options.menu.add("تنظیمات اتصال هوش مصنوعی").setOnMenuItemClickListener {
+            providerReturnPage = Page.HOME
+            show(Page.PROVIDERS)
+            true
+        }
         options.menu.add(R.string.sign_out).setOnMenuItemClickListener {
             accessDenied = false
             awaitingLogin = false
@@ -640,6 +580,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        providerScope.cancel()
         dialog?.dismiss()
         super.onDestroy()
     }

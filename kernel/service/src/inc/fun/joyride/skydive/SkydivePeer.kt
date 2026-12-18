@@ -60,6 +60,7 @@ internal class SkydivePeer(private val owner: SkydiveForeground, private val tas
     @Volatile private var exchange: SkydiveSignaling? = null
     @Volatile private var closed = false
     @Volatile private var live = false
+    @Volatile private var microphoneEnabled = false
     private val calls = SkydiveCalls(owner, ::send, ::activate, { outcome ->
         when (outcome) {
             SkydiveCalls.Outcome.FINISHED -> finish(null)
@@ -79,6 +80,16 @@ internal class SkydivePeer(private val owner: SkydiveForeground, private val tas
     }
 
     fun interrupt() = calls.post("interrupt")
+
+    /** The realtime session never opens the microphone until the user enables it. */
+    fun setMicrophoneEnabled(enabled: Boolean) {
+        microphoneEnabled = enabled
+        scope.launch {
+            if (closed || !voice) return@launch
+            mic?.setEnabled(enabled)
+            pc?.setAudioRecording(enabled)
+        }
+    }
 
     private val events = object : PeerEvents() {
         override fun onConnectionChange(state: PeerConnectionState) {
@@ -214,10 +225,18 @@ internal class SkydivePeer(private val owner: SkydiveForeground, private val tas
                 live = true
                 capturer.startCapture(size.first, size.second, SkydiveVideo.MAX_FPS)
                 if (voice && !closed) {
-                    pc!!.setAudioRecording(true)
-                    mic!!.setEnabled(true)
+                    pc!!.setAudioRecording(microphoneEnabled)
+                    mic!!.setEnabled(microphoneEnabled)
                 }
-                main.post { if (!closed) owner.connected(voice) }
+                main.post {
+                    if (!closed) {
+                        owner.connected(false)
+                        if (voice) owner.voiceStatus(
+                            if (microphoneEnabled) "میکروفون روشن است؛ برای خاموش‌کردن از اعلان استفاده کن."
+                            else "اتصال آماده است؛ میکروفون خاموش است. برای صحبت، «فعال‌کردن میکروفون» را بزن."
+                        )
+                    }
+                }
             } catch (_: Exception) { finish("Screen capture failed") }
         }
     }

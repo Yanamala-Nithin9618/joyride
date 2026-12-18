@@ -39,6 +39,9 @@ class SkydiveForeground : android.app.Service() {
     private var peer: SkydivePeer? = null
     private var alternativeAgent: AlternativeProviderAgent? = null
     private var target: SkydiveWindows.Target? = null
+    private var alternativeSession = false
+    private var voiceSession = false
+    private var microphoneEnabled = false
     private var serial = 0L
     private var w = 0
     private var h = 0
@@ -55,12 +58,28 @@ class SkydiveForeground : android.app.Service() {
     override fun onBind(intent: Intent?) = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "stop") { end(); stopSelf(); return START_NOT_STICKY }
+        if (intent?.action == "listen") {
+            if (active === this) alternativeAgent?.listenOnce()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == "toggle_mic") {
+            if (active === this && voiceSession && !alternativeSession) {
+                microphoneEnabled = !microphoneEnabled
+                peer?.setMicrophoneEnabled(microphoneEnabled)
+                voiceStatus(if (microphoneEnabled) "میکروفون روشن است؛ برای خاموش‌کردن دکمه اعلان را دوباره بزن."
+                    else "میکروفون خاموش شد.")
+            }
+            return START_NOT_STICKY
+        }
         if (active != null) return START_NOT_STICKY
         val projection = intent?.getParcelableExtra("projection", Intent::class.java)
         val task = intent?.getStringExtra("task")
         val access = SkydiveWindows.instance
         val providers = inc.`fun`.joyride.AiProviderStore(this)
         val alternative = providers.isAlternativeActive()
+        alternativeSession = alternative
+        voiceSession = alternative || task?.isEmpty() == true
+        microphoneEnabled = false
         if (access == null || task == null || (!alternative && projection == null)) {
             stopSelf(); return START_NOT_STICKY
         }
@@ -68,10 +87,11 @@ class SkydiveForeground : android.app.Service() {
         ax.dismissEndAlert()
         val manager = getSystemService(NotificationManager::class.java)!!
         manager.createNotificationChannel(NotificationChannel("session", getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW))
-        val stop = PendingIntent.getService(this, 0, Intent(this, javaClass).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
-        val note = Notification.Builder(this, "session").setSmallIcon(R.drawable.notification_cursor)
-            .setContentTitle(getString(R.string.session_active)).setContentText("Tap to stop sharing and control")
-            .setContentIntent(stop).setOngoing(true).build()
+        val note = buildSessionNotification(
+            if (alternative) "برای گفتن فرمان، «گوش دادن» را بزن."
+            else if (voiceSession) "میکروفون خاموش است؛ برای صحبت از اعلان فعالش کن."
+            else "Tap to stop sharing and control"
+        )
         val audio = if (alternative || task.isEmpty()) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
         val serviceType = (if (alternative) 0 else ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION) or audio
         startForeground(1, note, serviceType)
@@ -87,13 +107,54 @@ class SkydiveForeground : android.app.Service() {
             if (alternative) {
                 alternativeAgent = AlternativeProviderAgent(this, checkNotNull(providers.activeConfig())).also { it.start() }
             } else {
-                peer = SkydivePeer(this, task, checkNotNull(projection), captureSize()).also { it.start() }
+                peer = SkydivePeer(this, task, checkNotNull(projection), captureSize()).also {
+                    it.start()
+                    it.setMicrophoneEnabled(microphoneEnabled)
+                }
                 main.postDelayed(deadline, handshake.toLong())
             }
             main.postDelayed({ end(getString(R.string.pill_timeout), timedOut = true) },
                 transport.getLong("skydiveCallMs"))
         } catch (_: Exception) { end("Could not start screen sharing. Check app control and try again.") }
         return START_NOT_STICKY
+    }
+
+    private fun buildSessionNotification(message: String): Notification {
+        val stop = PendingIntent.getService(this, 0, Intent(this, javaClass).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
+        val builder = Notification.Builder(this, "session")
+            .setSmallIcon(R.drawable.notification_cursor)
+            .setContentTitle(getString(R.string.session_active))
+            .setContentText(message)
+            .setContentIntent(stop)
+            .setOngoing(true)
+        val action = when {
+            alternativeSession -> "listen"
+            voiceSession -> "toggle_mic"
+            else -> null
+        }
+        val label = when {
+            alternativeSession -> "گوش دادن"
+            voiceSession && microphoneEnabled -> "خاموش‌کردن میکروفون"
+            voiceSession -> "فعال‌کردن میکروفون"
+            else -> null
+        }
+        if (action != null && label != null) {
+            val pending = PendingIntent.getService(this, 1, Intent(this, javaClass).setAction(action),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            builder.addAction(Notification.Action.Builder(
+                android.graphics.drawable.Icon.createWithResource(this, R.drawable.notification_cursor), label, pending
+            ).build())
+        }
+        return builder.build()
+    }
+
+    fun voiceStatus(message: String) {
+        if (active !== this) return
+        main.post {
+            if (active !== this) return@post
+            getSystemService(NotificationManager::class.java)?.notify(1, buildSessionNotification(message))
+            MainActivity.update(message)
+        }
     }
 
     fun connected(voice: Boolean) {
@@ -224,6 +285,9 @@ class SkydiveForeground : android.app.Service() {
         peer?.close()
         alternativeAgent?.close()
         alternativeAgent = null
+        microphoneEnabled = false
+        voiceSession = false
+        alternativeSession = false
         val pillShown = try {
             timedOut && reason != null && controls?.showEndPill(reason) == true
         } catch (e: RuntimeException) {

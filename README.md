@@ -23,6 +23,8 @@ To add a home screen widget, open the **•••** menu and choose [**Add Widge
 
 During a ChatGPT session, Joyride shares screen and microphone streams with OpenAI. With an alternative provider, Joyride sends screenshots and the recognized speech text to the selected API; Android's speech-recognition service processes microphone input and Android text-to-speech speaks the response. Alternative providers must support vision and the documented action JSON format. Return to Joyride and tap **Stop** to end a session. Sessions end automatically after 10 minutes.
 
+راهنمای فارسی اتصال چندمدلی: [MULTIPROVIDER_FA.md](MULTIPROVIDER_FA.md)
+
 ## Develop
 
 Use JDK 21, Android SDK 37, Build Tools 37.0.0 or 36.0.0, and Node 24+. Set `JAVA_HOME` and `ANDROID_HOME`.

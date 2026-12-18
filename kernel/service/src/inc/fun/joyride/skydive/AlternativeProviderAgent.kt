@@ -35,6 +35,7 @@ internal class AlternativeProviderAgent(
     private var ttsReady = false
     @Volatile private var closed = false
     @Volatile private var working = false
+    @Volatile private var listening = false
     private var frameWidth = 0
     private var frameHeight = 0
 
@@ -59,14 +60,20 @@ internal class AlternativeProviderAgent(
                     tts?.language = speechLanguage
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) = Unit
-                        override fun onDone(utteranceId: String?) { main.post { listen() } }
+                        override fun onDone(utteranceId: String?) {
+                            main.post { owner.voiceStatus("آماده دریافت فرمان بعدی؛ برای فعال‌کردن میکروفون «گوش دادن» را بزن.") }
+                        }
                         @Deprecated("Deprecated in Android")
-                        override fun onError(utteranceId: String?) { main.post { listen() } }
-                        override fun onError(utteranceId: String?, errorCode: Int) { main.post { listen() } }
+                        override fun onError(utteranceId: String?) {
+                            main.post { owner.voiceStatus("پاسخ صوتی آماده نشد؛ برای فرمان بعدی «گوش دادن» را بزن.") }
+                        }
+                        override fun onError(utteranceId: String?, errorCode: Int) {
+                            main.post { owner.voiceStatus("پاسخ صوتی آماده نشد؛ برای فرمان بعدی «گوش دادن» را بزن.") }
+                        }
                     })
-                    listen()
                 }
-                owner.connected(true)
+                owner.connected(false)
+                owner.voiceStatus("آماده؛ میکروفون خاموش است. برای فرمان، «گوش دادن» را بزن.")
             } catch (failure: Exception) {
                 owner.end(failure.message ?: "Voice recognition could not start")
             }
@@ -88,20 +95,26 @@ internal class AlternativeProviderAgent(
         override fun onEvent(eventType: Int, params: android.os.Bundle?) = Unit
 
         override fun onError(error: Int) {
-            if (closed || working) return
+            if (closed) return
+            listening = false
             if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                owner.end("Allow microphone access to use voice control")
+                owner.voiceStatus("مجوز میکروفون داده نشده است.")
                 return
             }
-            main.postDelayed({ listen() }, if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1200 else 650)
+            owner.voiceStatus("فرمانی دریافت نشد؛ برای تلاش دوباره «گوش دادن» را بزن.")
         }
 
         override fun onResults(results: android.os.Bundle?) {
             if (closed || working) return
+            listening = false
             val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 ?.firstOrNull()?.trim().orEmpty()
-            if (text.isBlank()) return listen()
+            if (text.isBlank()) {
+                owner.voiceStatus("صدایی تشخیص داده نشد؛ برای تلاش دوباره «گوش دادن» را بزن.")
+                return
+            }
             working = true
+            owner.voiceStatus("فرمان دریافت شد؛ در حال پردازش…")
             scope.launch {
                 val spoken = runCatching { executeRequest(text) }
                     .getOrElse { failure ->
@@ -125,17 +138,28 @@ internal class AlternativeProviderAgent(
         }
     }
 
-    private fun listen() {
-        if (closed || working || !ttsReady) return
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR")
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, owner.packageName)
+    fun listenOnce() {
+        main.post {
+            if (closed || working || listening) return@post
+            if (!ttsReady || recognizer == null) {
+                owner.voiceStatus("موتور تشخیص صدا هنوز آماده نیست؛ دوباره تلاش کن.")
+                return@post
+            }
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR")
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, owner.packageName)
+            }
+            listening = true
+            owner.voiceStatus("در حال گوش دادن به یک فرمان…")
+            runCatching { recognizer?.startListening(intent) }
+                .onFailure {
+                    listening = false
+                    owner.voiceStatus("فعال‌کردن میکروفون ناموفق بود؛ دوباره تلاش کن.")
+                }
         }
-        runCatching { recognizer?.startListening(intent) }
-            .onFailure { owner.end("Could not start voice recognition") }
     }
 
     private fun speak(text: String) {
@@ -143,12 +167,12 @@ internal class AlternativeProviderAgent(
         val output = text.ifBlank { "انجام شد." }.take(700)
         val engine = tts
         if (engine == null || !ttsReady) {
-            main.postDelayed({ listen() }, 500)
+            owner.voiceStatus("پاسخ آماده است؛ برای فرمان بعدی «گوش دادن» را بزن.")
             return
         }
         val id = "joy-${UUID.randomUUID()}"
         val result = engine.speak(output, TextToSpeech.QUEUE_FLUSH, null, id)
-        if (result == TextToSpeech.ERROR) main.postDelayed({ listen() }, 500)
+        if (result == TextToSpeech.ERROR) owner.voiceStatus("پاسخ صوتی آماده نشد؛ برای فرمان بعدی «گوش دادن» را بزن.")
     }
 
     private suspend fun executeRequest(userText: String): String {
@@ -265,6 +289,7 @@ internal class AlternativeProviderAgent(
 
     override fun close() {
         closed = true
+        listening = false
         scope.cancel()
         main.post {
             runCatching { recognizer?.cancel() }

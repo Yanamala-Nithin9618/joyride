@@ -13,7 +13,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 /** Stores provider credentials as AES-GCM ciphertext backed by Android Keystore. */
 class AiProviderStore(context: Context) {
-    enum class Provider { CHATGPT, GEMINI, OPENROUTER, ZOOMJO, CUSTOM }
+    enum class Provider { CHATGPT, GEMINI, GROQ, OPENROUTER, ZOOMJO, CUSTOM }
 
     data class Config(
         val provider: Provider,
@@ -118,16 +118,22 @@ class AiProviderStore(context: Context) {
         fun label(provider: Provider): String = when (provider) {
             Provider.CHATGPT -> "ChatGPT"
             Provider.GEMINI -> "Gemini"
+            Provider.GROQ -> "Groq"
             Provider.OPENROUTER -> "OpenRouter"
             Provider.ZOOMJO -> "ZoomJo / API سازگار با OpenAI"
             Provider.CUSTOM -> "API سفارشی سازگار با OpenAI"
         }
 
         fun defaultModel(provider: Provider): String = when (provider) {
-            Provider.GEMINI -> "gemini-3.8-flash"
+            Provider.GEMINI, Provider.GROQ -> ""
             Provider.OPENROUTER -> "openrouter/auto"
-            Provider.ZOOMJO, Provider.CUSTOM -> ""
-            Provider.CHATGPT -> ""
+            Provider.ZOOMJO, Provider.CUSTOM, Provider.CHATGPT -> ""
+        }
+
+        fun defaultBaseUrl(provider: Provider): String = when (provider) {
+            Provider.GROQ -> "https://api.groq.com/openai/v1"
+            Provider.OPENROUTER -> "https://openrouter.ai/api/v1"
+            else -> ""
         }
     }
 }
