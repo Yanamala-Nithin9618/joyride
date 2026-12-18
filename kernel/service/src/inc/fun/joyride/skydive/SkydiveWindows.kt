@@ -13,6 +13,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import android.content.Intent
 import android.os.PowerManager
 import android.text.InputType
+import android.view.Display
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.*
@@ -49,7 +50,7 @@ class SkydiveWindows : AccessibilityService() {
         }
         val executor = Executor { command -> mainHandler.post(command) }
         runCatching {
-            takeScreenshot(DisplayManager.DEFAULT_DISPLAY, executor, object : AccessibilityService.TakeScreenshotCallback() {
+            takeScreenshot(Display.DEFAULT_DISPLAY, executor, object : AccessibilityService.TakeScreenshotCallback {
                 override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
                     if (!continuation.isActive) {
                         result.hardwareBuffer.close()

@@ -282,7 +282,7 @@ class MainActivity : ComponentActivity() {
         fun field(hintText: String, value: String = "", secret: Boolean = false) = EditText(this).apply {
             hint = hintText
             setText(value)
-            singleLine = true
+            setSingleLine(true)
             textSize = 15f
             setPadding(dp(12), dp(10), dp(12), dp(10))
             inputType = if (secret) android.text.InputType.TYPE_CLASS_TEXT or
