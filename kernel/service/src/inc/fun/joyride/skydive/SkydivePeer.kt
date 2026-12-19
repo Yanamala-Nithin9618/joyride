@@ -81,7 +81,14 @@ internal class SkydivePeer(private val owner: SkydiveForeground, private val tas
 
     fun interrupt() = calls.post("interrupt")
 
-    /** The realtime session never opens the microphone until the user enables it. */
+    /** Submit a user-typed command through the original live Joyride session. */
+    fun submitText(text: String) {
+        if (!closed && text.isNotBlank() && text.length <= 8_192) {
+            calls.post("typed", JSONObject().put("text", text))
+        }
+    }
+
+    /** The microphone follows the original voice-session default and can be muted from the capsule. */
     fun setMicrophoneEnabled(enabled: Boolean) {
         microphoneEnabled = enabled
         scope.launch {
@@ -230,10 +237,10 @@ internal class SkydivePeer(private val owner: SkydiveForeground, private val tas
                 }
                 main.post {
                     if (!closed) {
-                        owner.connected(false)
+                        owner.connected(voice)
                         if (voice) owner.voiceStatus(
-                            if (microphoneEnabled) "میکروفون روشن است؛ برای خاموش‌کردن از اعلان استفاده کن."
-                            else "اتصال آماده است؛ میکروفون خاموش است. برای صحبت، «فعال‌کردن میکروفون» را بزن."
+                            if (microphoneEnabled) "میکروفون روشن است؛ گوش‌دادن خودکار فعال است."
+                            else "اتصال آماده است؛ میکروفون خاموش است."
                         )
                     }
                 }

@@ -10,7 +10,14 @@ import org.json.JSONObject
 import kotlin.math.roundToInt
 
 /** The cursor, ink and messages never intercept user touches. */
-internal class SkydiveOverlays(private val ax: SkydiveWindows, announcementMs: Long) : AutoCloseable {
+internal class SkydiveOverlays(
+    private val ax: SkydiveWindows,
+    announcementMs: Long,
+    private val onMicToggle: () -> Unit,
+    private val onSubmitText: (String) -> Unit,
+    private val microphoneEnabled: Boolean,
+    private val microphoneAvailable: Boolean
+) : AutoCloseable {
     private val wm = ax.getSystemService(WindowManager::class.java)!!
     private fun dp(v: Int) = (v * ax.resources.displayMetrics.density).roundToInt()
     private fun layout(w: Int, h: Int, flags: Int) = WindowManager.LayoutParams(w, h, TYPE_ACCESSIBILITY_OVERLAY,
@@ -22,6 +29,9 @@ internal class SkydiveOverlays(private val ax: SkydiveWindows, announcementMs: L
     private val topInset = wm.maximumWindowMetrics.windowInsets.getInsetsIgnoringVisibility(
         WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()).top
     private val banner = SkydiveAnnouncement(ax, announcementMs)
+    private val commandBar by lazy(LazyThreadSafetyMode.NONE) {
+        SkydiveCommandBar(ax, onMicToggle, onSubmitText, microphoneEnabled, microphoneAvailable)
+    }
     private val ink = SkydiveInk(ax)
     private val pointer = SkydivePointer(ax)
     private val layer = FrameLayout(ax).apply {
@@ -35,11 +45,16 @@ internal class SkydiveOverlays(private val ax: SkydiveWindows, announcementMs: L
     init {
         pointer.connecting()
         wm.addView(layer, layout(MATCH_PARENT, MATCH_PARENT, FLAG_NOT_TOUCHABLE or FLAG_KEEP_SCREEN_ON))
+        // Add the interactive capsule after the transparent full-screen layer so it stays above it.
+        commandBar
     }
 
     fun connected(voice: Boolean) {
         if (voice) pointer.greet() else pointer.finishConnecting()
     }
+
+    fun setMicrophoneEnabled(enabled: Boolean) = commandBar.updateMicState(enabled)
+    fun updateStatus(message: String) = commandBar.updateStatus(message)
 
     fun dismissGreeting() = pointer.dismissGreeting()
 
@@ -100,6 +115,7 @@ internal class SkydiveOverlays(private val ax: SkydiveWindows, announcementMs: L
 
     override fun close() {
         targetChanged(false)
+        commandBar.close()
         if (layer.parent != null) wm.removeViewImmediate(layer)
     }
 }

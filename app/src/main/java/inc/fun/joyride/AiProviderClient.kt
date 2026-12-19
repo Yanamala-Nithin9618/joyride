@@ -14,23 +14,44 @@ import javax.net.ssl.HttpsURLConnection
 /** Vision requests, provider health checks, and live model discovery. */
 internal object AiProviderClient {
     private val SYSTEM_PROMPT = """
-You are Joy, an Android screen-control assistant. You receive one screenshot and a spoken user request.
-Return ONLY valid JSON, with no Markdown or text outside it, using this exact shape:
-{"say":"brief, natural Persian response","done":false,"actions":[{"type":"tap","x":120,"y":300}]}
-When a task needs an action, return EXACTLY ONE action in the actions array. Never batch multiple actions from the same screenshot. The app will take a new screenshot after that action.
-Allowed actions:
-- tap: integer x,y in PIXELS of the supplied screenshot.
-- swipe: integer fromX,fromY,toX,toY in PIXELS of the supplied screenshot.
-- type: text to enter in the currently focused, non-sensitive text field.
-- key: key is one of back, enter, tab, escape.
-- wait: ms, from 100 to 1500.
-- done: set done=true and actions=[] when the request is complete or no action is needed.
-Coordinates must be within the exact screenshot dimensions written in the user message. Never use normalized 0..1 or 0..1000 coordinates. Inspect the screenshot carefully and use the center of the intended visible control.
-Use only actions needed for the user's explicit request. Never guess credentials, read or disclose passwords, OTPs, payment details, private messages, or other sensitive information. Do not confirm purchases, payments, posts, messages, deletions, or other external side effects unless the user clearly requested that exact action. Ask before irreversible or consequential actions. Never attempt security bypasses. If the screen is unclear or the required control is not visible, explain briefly in say and return no actions.
-Keep say concise and in Persian. Do not claim an action succeeded unless the app has sent you a fresh screenshot showing the result.
+You are Joy, an Android screen-control assistant. Each turn includes exactly one current screenshot and one Persian user request.
+Return one JSON object only, without Markdown, using this schema:
+{"say":"brief natural Persian status","done":false,"actions":[{"type":"tap","x":120,"y":300}]}
+The actions array must contain zero or one action. After an action, the app captures a NEW screenshot; never assume the previous action worked until the next screenshot confirms it.
+Supported actions:
+- tap: {"type":"tap","x":integer,"y":integer}
+- swipe: {"type":"swipe","fromX":integer,"fromY":integer,"toX":integer,"toY":integer}
+- scroll: {"type":"scroll","direction":"up|down|left|right"}
+- type: {"type":"type","text":"text"} only into a visible, focused, non-sensitive text field
+- key: {"type":"key","key":"back|enter|tab|escape|backspace|delete|left|right|up|down|home|end|ctrl+a"}
+- long press: {"type":"long_press","x":integer,"y":integer}
+- double tap: {"type":"double_tap","x":integer,"y":integer}
+- wait: {"type":"wait","ms":400}
+- finish: {"type":"done"} and set done=true with actions=[]
+Coordinates are PIXELS in the exact screenshot dimensions included in the user message. They are not normalized. Re-check the current screenshot every turn and tap the center of the visible target. Never invent coordinates or use positions from a different screenshot.
+For any clear UI action request (open, tap, click, scroll, swipe, type, search, or navigate), return the matching action instead of only describing what the user could do. Choose the visible target from the current screenshot, use its center, and use actual pixel coordinates from the supplied screenshot dimensions. Never output a coordinate outside the screenshot.
+Use only actions needed for the user's explicit request. Never guess or read passwords, OTPs, payment information, or private messages. Do not send messages, make purchases/payments, publish, delete, or confirm other consequential actions unless the user explicitly requested that exact action. Ask before irreversible or consequential actions. Never attempt to bypass security or access controls.
+If the target is not visible or there is no safe way to interact, explain briefly in say and return actions=[]. Keep say concise and in Persian. Do not claim success before a fresh screenshot confirms it.
 """.trimIndent()
 
-    data class ModelOption(val id: String, val displayName: String = id)
+    data class ModelOption(val id: String, val displayName: String = id) {
+        override fun toString(): String = displayName
+    }
+
+    // Confirmed on Google's live Gemini API pricing/model pages (Dec 2026).
+    // Keep the lighter model after the stronger Flash choices for UI control.
+    private val geminiFreeTierSuggestions = listOf(
+        "gemini-3.8-flash" to "پیشنهاد اول · Gemini 3.8 Flash · رایگان · مناسب کنترل صفحه",
+        "gemini-3.5-flash-lite" to "پیشنهاد سبک · Gemini 3.5 Flash-Lite · رایگان · مناسب کنترل صفحه"
+    )
+
+    // These OpenRouter free endpoints support image input and text/JSON output.
+    // NVIDIA's free model terms can prohibit personal/confidential screenshots, so
+    // those endpoints are intentionally not suggested for a phone-control assistant.
+    private val openRouterFreeVisionSuggestions = listOf(
+        "google/gemma-4-26b-a4b-it:free" to "پیشنهاد اول · Gemma 4 26B A4B · رایگان · Vision و JSON",
+        "google/gemma-4-31b-it:free" to "پیشنهاد دوم · Gemma 4 31B · رایگان · Vision و JSON"
+    )
 
     suspend fun complete(config: AiProviderStore.Config, instruction: String, jpeg: ByteArray,
                          width: Int, height: Int): String = withContext(Dispatchers.IO) {
@@ -74,7 +95,10 @@ Keep say concise and in Persian. Do not claim an action succeeded unless the app
                         pageToken = json.optString("nextPageToken").takeIf { it.isNotBlank() }
                         pages++
                     } while (pageToken != null && pages < 10)
-                    discovered.distinctBy { it.id }.sortedBy { it.id }
+                    val priority = geminiFreeTierSuggestions.mapIndexed { index, entry -> entry.first to index }.toMap()
+                    discovered.distinctBy { it.id }.sortedWith(
+                        compareBy<ModelOption> { priority[it.id] ?: Int.MAX_VALUE }.thenBy { it.id }
+                    )
                 }
                 AiProviderStore.Provider.GROQ -> {
                     val json = requestJson(
@@ -82,6 +106,17 @@ Keep say concise and in Persian. Do not claim an action succeeded unless the app
                         "GET", apiKey, null, geminiKey = false
                     )
                     parseOpenAiModels(json).filter { isKnownGroqVisionModel(it.id) }
+                }
+                AiProviderStore.Provider.OPENROUTER -> {
+                    val json = requestJson(
+                        "https://openrouter.ai/api/v1/models",
+                        "GET", apiKey, null, geminiKey = false
+                    )
+                    val available = parseOpenRouterFreeVisionModels(json).associateBy { it.id }
+                    val suggested = openRouterFreeVisionSuggestions.mapNotNull { (id, label) ->
+                        available[id]?.copy(displayName = label)
+                    }
+                    suggested.distinctBy { it.id }
                 }
                 else -> throw IllegalArgumentException("فهرست مدل برای این سرویس در دسترس نیست؛ شناسه مدل را دستی وارد کن.")
             }
@@ -130,7 +165,12 @@ Keep say concise and in Persian. Do not claim an action succeeded unless the app
                 options += ModelOption(id, item.optString("displayName").takeIf { it.isNotBlank() } ?: id)
             }
         }
-        return options.distinctBy { it.id }.sortedBy { it.id }
+        // Show only the verified Free Tier choices in the picker. Other model IDs remain
+        // possible through manual entry, but are not presented as free recommendations.
+        val available = options.distinctBy { it.id }.associateBy { it.id }
+        return geminiFreeTierSuggestions.mapNotNull { (id, label) ->
+            available[id]?.copy(displayName = label)
+        }
     }
 
     internal fun parseOpenAiModels(json: JSONObject): List<ModelOption> {
@@ -139,6 +179,31 @@ Keep say concise and in Persian. Do not claim an action succeeded unless the app
             val id = models.optJSONObject(index)?.optString("id")?.trim().orEmpty()
             id.takeIf { it.isNotBlank() }?.let { ModelOption(it) }
         }.distinctBy { it.id }.sortedBy { it.id }
+    }
+
+    internal fun parseOpenRouterFreeVisionModels(json: JSONObject): List<ModelOption> {
+        val models = json.optJSONArray("data") ?: JSONArray()
+        val results = ArrayList<ModelOption>()
+        for (index in 0 until models.length()) {
+            val item = models.optJSONObject(index) ?: continue
+            val id = item.optString("id").trim()
+            if (!id.endsWith(":free", ignoreCase = true)) continue
+            if (openRouterFreeVisionSuggestions.none { it.first == id }) continue
+            val architecture = item.optJSONObject("architecture") ?: continue
+            val modalities = architecture.optJSONArray("input_modalities") ?: continue
+            val supportsImages = (0 until modalities.length()).any {
+                modalities.optString(it).equals("image", ignoreCase = true)
+            }
+            if (!supportsImages) continue
+            // Exclude image-capable embedding, reranking and decision models: Joyride needs text output.
+            val outputs = architecture.optJSONArray("output_modalities")
+            if (outputs != null && (0 until outputs.length()).none {
+                    outputs.optString(it).equals("text", ignoreCase = true)
+                }) continue
+            val name = item.optString("name").takeIf { it.isNotBlank() } ?: id
+            results += ModelOption(id, "$name · رایگان · Vision")
+        }
+        return results.distinctBy { it.id }.sortedBy { it.displayName }
     }
 
     private fun gemini(config: AiProviderStore.Config, instruction: String, image: String,
@@ -180,7 +245,12 @@ Keep say concise and in Persian. Do not claim an action succeeded unless the app
             .put("messages", JSONArray()
                 .put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
                 .put(JSONObject().put("role", "user").put("content", content)))
-        if (config.provider == AiProviderStore.Provider.GROQ) {
+        if (config.provider == AiProviderStore.Provider.GROQ ||
+            (config.provider == AiProviderStore.Provider.OPENROUTER &&
+                config.model in setOf(
+                    "google/gemma-4-26b-a4b-it:free",
+                    "google/gemma-4-31b-it:free"
+                ))) {
             body.put("response_format", JSONObject().put("type", "json_object"))
         }
         val result = requestJson(chatCompletionsUrl(base), "POST", config.apiKey, body, geminiKey = false)
@@ -284,9 +354,16 @@ Keep say concise and in Persian. Do not claim an action succeeded unless the app
         }
         require(end > start) { "ساختار JSON پاسخ مدل ناقص است." }
         val result = JSONObject(text.substring(start, end + 1))
-        require(result.has("say") && result.opt("actions") is JSONArray) {
-            "ساختار فرمان مدل معتبر نیست."
+        if (result.opt("actions") is JSONObject) {
+            result.put("actions", JSONArray().put(result.getJSONObject("actions")))
+        } else if (result.opt("actions") !is JSONArray && result.opt("action") is JSONObject) {
+            result.put("actions", JSONArray().put(result.getJSONObject("action")))
         }
+        if (result.opt("actions") !is JSONArray) result.put("actions", JSONArray())
+        if (!result.has("say")) result.put("say", result.optString("message"))
+        require(result.has("say")) { "ساختار فرمان مدل معتبر نیست." }
+        val actions = result.optJSONArray("actions") ?: JSONArray()
+        require(actions.length() <= 1) { "مدل بیش از یک فرمان برای یک تصویر فرستاده است." }
         return result
     }
 }

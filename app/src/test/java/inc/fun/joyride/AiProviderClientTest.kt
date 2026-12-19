@@ -22,15 +22,47 @@ class AiProviderClientTest {
         assertEquals("ok", parsed.getString("say"))
     }
 
-    @Test fun parsesGeminiOnlyModelsThatSupportGenerateContent() {
+    @Test fun parsesOnlyAvailableGeminiFreeVisionRecommendations() {
         val models = AiProviderClient.parseGeminiModels(JSONObject("""
             {"models":[
-              {"name":"models/gemini-2.5-flash","displayName":"Gemini Flash","supportedGenerationMethods":["generateContent"]},
+              {"name":"models/gemini-3.8-flash","displayName":"Gemini Flash","supportedGenerationMethods":["generateContent"]},
+              {"name":"models/gemini-2.5-flash","displayName":"Legacy Flash","supportedGenerationMethods":["generateContent"]},
               {"name":"models/text-embedding-004","supportedGenerationMethods":["embedContent"]}
             ]}
         """))
-        assertEquals(listOf("gemini-2.5-flash"), models.map { it.id })
-        assertEquals("Gemini Flash", models.first().displayName)
+        assertEquals(listOf("gemini-3.8-flash"), models.map { it.id })
+        assertTrue(models.first().displayName.contains("رایگان"))
+    }
+
+    @Test fun geminiFreeTierSuggestionsArePrioritizedWhenAvailable() {
+        val models = AiProviderClient.parseGeminiModels(JSONObject("""
+            {"models":[
+              {"name":"models/gemini-3.5-flash-lite","displayName":"Gemini 3.5 Flash-Lite","supportedGenerationMethods":["generateContent"]},
+              {"name":"models/gemini-3.8-flash","displayName":"Gemini 3.8 Flash","supportedGenerationMethods":["generateContent"]},
+              {"name":"models/gemini-4-carbon","displayName":"Gemini Carbon","supportedGenerationMethods":["generateContent"]},
+              {"name":"models/gemini-embedding-2","supportedGenerationMethods":["embedContent"]}
+            ]}
+        """))
+        assertEquals(
+            listOf("gemini-3.8-flash", "gemini-3.5-flash-lite"),
+            models.map { it.id }
+        )
+        assertTrue(models.all { it.displayName.contains("رایگان") })
+    }
+
+    @Test fun openRouterFreeModelsAreFilteredToVisionCapableModels() {
+        val models = AiProviderClient.parseOpenRouterFreeVisionModels(JSONObject("""
+            {"data":[
+              {"id":"google/gemma-4-26b-a4b-it:free","name":"Gemma 4 26B","architecture":{"input_modalities":["text","image"]}},
+              {"id":"google/gemma-4-31b-it:free","name":"Gemma 4 31B","architecture":{"input_modalities":["text","image"]}},
+              {"id":"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free","name":"Nano Omni","architecture":{"input_modalities":["text","image","audio"]}},
+              {"id":"meta/llama-text:free","name":"Text only","architecture":{"input_modalities":["text"]}},
+              {"id":"google/gemma-paid","name":"Paid Vision","architecture":{"input_modalities":["text","image"]}}
+            ]}
+        """))
+        assertEquals(listOf("google/gemma-4-26b-a4b-it:free", "google/gemma-4-31b-it:free"),
+            models.map { it.id })
+        assertTrue(models.all { it.displayName.contains("Vision") })
     }
 
     @Test fun parsesGroqModelIds() {
@@ -38,6 +70,12 @@ class AiProviderClientTest {
             {"data":[{"id":"qwen/qwen3.8-27b"},{"id":"llama-3.3-70b-versatile"}]}
         """))
         assertEquals(listOf("llama-3.3-70b-versatile", "qwen/qwen3.8-27b"), models.map { it.id })
+    }
+
+
+    @Test fun defaultsSelectSuggestedFreeVisionModels() {
+        assertEquals("gemini-3.8-flash", AiProviderStore.defaultModel(AiProviderStore.Provider.GEMINI))
+        assertEquals("google/gemma-4-26b-a4b-it:free", AiProviderStore.defaultModel(AiProviderStore.Provider.OPENROUTER))
     }
 
     @Test fun groqUsesOfficialOpenAiCompatibleBaseUrl() {

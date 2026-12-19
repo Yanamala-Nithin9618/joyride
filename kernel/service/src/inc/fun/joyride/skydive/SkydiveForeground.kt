@@ -63,12 +63,7 @@ class SkydiveForeground : android.app.Service() {
             return START_NOT_STICKY
         }
         if (intent?.action == "toggle_mic") {
-            if (active === this && voiceSession && !alternativeSession) {
-                microphoneEnabled = !microphoneEnabled
-                peer?.setMicrophoneEnabled(microphoneEnabled)
-                voiceStatus(if (microphoneEnabled) "میکروفون روشن است؛ برای خاموش‌کردن دکمه اعلان را دوباره بزن."
-                    else "میکروفون خاموش شد.")
-            }
+            if (active === this && voiceSession) setMicrophoneEnabled(!microphoneEnabled)
             return START_NOT_STICKY
         }
         if (active != null) return START_NOT_STICKY
@@ -79,7 +74,8 @@ class SkydiveForeground : android.app.Service() {
         val alternative = providers.isAlternativeActive()
         alternativeSession = alternative
         voiceSession = alternative || task?.isEmpty() == true
-        microphoneEnabled = false
+        // Match the original Joyride voice session: microphone starts enabled.
+        microphoneEnabled = voiceSession
         if (access == null || task == null || (!alternative && projection == null)) {
             stopSelf(); return START_NOT_STICKY
         }
@@ -88,8 +84,7 @@ class SkydiveForeground : android.app.Service() {
         val manager = getSystemService(NotificationManager::class.java)!!
         manager.createNotificationChannel(NotificationChannel("session", getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW))
         val note = buildSessionNotification(
-            if (alternative) "گوش‌دادن خودکار پس از آماده‌شدن موتور صدا آغاز می‌شود."
-            else if (voiceSession) "میکروفون خاموش است؛ برای صحبت از اعلان فعالش کن."
+            if (voiceSession) "گوش‌دادن خودکار پس از آماده‌شدن اتصال آغاز می‌شود."
             else "Tap to stop sharing and control"
         )
         val audio = if (alternative || task.isEmpty()) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
@@ -99,7 +94,14 @@ class SkydiveForeground : android.app.Service() {
         registerReceiver(locked, IntentFilter(Intent.ACTION_SCREEN_OFF), RECEIVER_NOT_EXPORTED)
         try {
             screen = ax.getSystemService(WindowManager::class.java)!!.maximumWindowMetrics.bounds
-            controls = SkydiveOverlays(ax, timing.getJSONObject("overlay").getLong("announcementMs"))
+            controls = SkydiveOverlays(
+                ax,
+                timing.getJSONObject("overlay").getLong("announcementMs"),
+                onMicToggle = { toggleMicrophone() },
+                onSubmitText = { text -> submitTypedCommand(text) },
+                microphoneEnabled = microphoneEnabled,
+                microphoneAvailable = voiceSession
+            )
             gesture = SkydiveGesture(ax, screen, controls!!, timing.getJSONObject("input").getLong("skydiveHoldMs"))
             MainActivity.update(getString(R.string.connecting))
             StartWidget.refresh(this)
@@ -127,13 +129,8 @@ class SkydiveForeground : android.app.Service() {
             .setContentText(message)
             .setContentIntent(stop)
             .setOngoing(true)
-        val action = when {
-            alternativeSession -> "listen"
-            voiceSession -> "toggle_mic"
-            else -> null
-        }
+        val action = if (voiceSession) "toggle_mic" else null
         val label = when {
-            alternativeSession -> "شروع دوبارهٔ گوش‌دادن"
             voiceSession && microphoneEnabled -> "خاموش‌کردن میکروفون"
             voiceSession -> "فعال‌کردن میکروفون"
             else -> null
@@ -154,13 +151,53 @@ class SkydiveForeground : android.app.Service() {
             if (active !== this) return@post
             getSystemService(NotificationManager::class.java)?.notify(1, buildSessionNotification(message))
             MainActivity.update(message)
+            controls?.updateStatus(message)
         }
+    }
+
+    /** Reflects a microphone failure in the notification and floating capsule without ending the session. */
+    fun microphoneUnavailable(message: String) {
+        if (active !== this) return
+        main.post {
+            if (active !== this) return@post
+            microphoneEnabled = false
+            controls?.setMicrophoneEnabled(false)
+            getSystemService(NotificationManager::class.java)?.notify(1, buildSessionNotification(message))
+            MainActivity.update(message)
+            controls?.updateStatus(message)
+        }
+    }
+
+    private fun toggleMicrophone() {
+        if (active !== this || !voiceSession) return
+        setMicrophoneEnabled(!microphoneEnabled)
+    }
+
+    private fun setMicrophoneEnabled(enabled: Boolean) {
+        if (active !== this || !voiceSession) return
+        microphoneEnabled = enabled
+        if (alternativeSession) alternativeAgent?.setMicrophoneEnabled(enabled)
+        else peer?.setMicrophoneEnabled(enabled)
+        controls?.setMicrophoneEnabled(enabled)
+        val message = if (enabled) "میکروفون روشن است؛ گوش‌دادن خودکار فعال شد."
+            else "میکروفون خاموش شد. برای ادامه، دکمه میکروفون را بزن."
+        getSystemService(NotificationManager::class.java)?.notify(1, buildSessionNotification(message))
+        MainActivity.update(message)
+    }
+
+    private fun submitTypedCommand(text: String) {
+        if (active !== this) return
+        val command = text.trim().take(8_192)
+        if (command.isBlank()) return
+        if (alternativeSession) alternativeAgent?.submitTypedCommand(command)
+        else peer?.submitText(command)
     }
 
     fun connected(voice: Boolean) {
         if (active !== this) return
         main.removeCallbacks(deadline)
         controls?.connected(voice)
+        controls?.setMicrophoneEnabled(microphoneEnabled)
         MainActivity.update(getString(if (voice) R.string.listening else R.string.working))
         observe()
         Log.i("Joyride", "Connected in ${SystemClock.elapsedRealtime()-start} ms")

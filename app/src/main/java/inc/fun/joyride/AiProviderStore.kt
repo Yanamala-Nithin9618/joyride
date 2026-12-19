@@ -105,7 +105,12 @@ class AiProviderStore(context: Context) {
             val json = readCredentialMap().optJSONObject(provider.name) ?: return null
             val storedProvider = Provider.valueOf(json.getString("provider"))
             if (storedProvider != provider) return null
-            Config(storedProvider, json.getString("apiKey"), json.getString("model"), json.optString("baseUrl"))
+            val savedModel = json.getString("model")
+            // Migrate the old generic free router to a known free vision model; the router
+            // may select a text-only model that cannot control the phone from screenshots.
+            val model = if (provider == Provider.OPENROUTER && savedModel == "openrouter/free")
+                defaultModel(provider) else savedModel
+            Config(storedProvider, json.getString("apiKey"), model, json.optString("baseUrl"))
         }.getOrNull()
     }
 
@@ -125,9 +130,9 @@ class AiProviderStore(context: Context) {
         }
 
         fun defaultModel(provider: Provider): String = when (provider) {
-            Provider.GEMINI -> ""
+            Provider.GEMINI -> "gemini-3.8-flash"
             Provider.GROQ -> "qwen/qwen3.8-27b"
-            Provider.OPENROUTER -> "openrouter/auto"
+            Provider.OPENROUTER -> "google/gemma-4-26b-a4b-it:free"
             Provider.ZOOMJO, Provider.CUSTOM, Provider.CHATGPT -> ""
         }
 

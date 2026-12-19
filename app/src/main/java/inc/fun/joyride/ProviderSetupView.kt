@@ -142,6 +142,8 @@ internal class ProviderSetupView(
         content.addView(sectionTitle("مدل"), topMargin(17))
         content.addView(model, topMargin(8).apply { height = dp(52) })
         content.addView(body("برای کنترل صفحه، مدل انتخابی باید ورودی تصویر (Vision) را پشتیبانی کند."), topMargin(6))
+        val modelNote = body("پیشنهادهای رایگان Gemini: 3.8 Flash و 3.5 Flash-Lite. پیشنهادهای رایگان OpenRouter: Gemma 4 26B A4B و Gemma 4 31B. این فهرست‌ها برای مدل‌های دارای ورودی تصویر محدود شده‌اند؛ سهمیه و دسترس‌پذیری رایگان ممکن است تغییر کند.")
+        content.addView(modelNote, topMargin(6))
         content.addView(modelListButton, topMargin(9).apply { height = dp(46) })
 
         baseUrlBlock.addView(sectionTitle("آدرس API"))
@@ -166,7 +168,7 @@ internal class ProviderSetupView(
         content.addView(testButton, topMargin(10).apply { height = dp(50) })
         content.addView(formError, topMargin(7))
         content.addView(saveButton, topMargin(16).apply { height = dp(56) })
-        content.addView(body("پس از شروع جلسه، گوش‌دادن خودکار فعال می‌ماند و بعد از هر پاسخ دوباره ادامه پیدا می‌کند. برای پایان‌دادن به گوش‌دادن، جلسه را متوقف کن. صدای گفتار برای تشخیص متن به سرویس گفتار اندروید می‌رود و تصویر صفحه و متن فرمان به سرویس هوش مصنوعی انتخاب‌شده ارسال می‌شود."), topMargin(14))
+        content.addView(body("پس از شروع جلسه، میکروفون به‌صورت خودکار فعال می‌شود. با دکمهٔ شناور می‌توانی آن را روشن یا خاموش کنی. صدای گفتار برای تشخیص متن به سرویس گفتار اندروید می‌رود و تصویر صفحه و متن فرمان به سرویس هوش مصنوعی انتخاب‌شده ارسال می‌شود."), topMargin(14))
 
         modelListButton.setOnClickListener { loadModels() }
         testButton.setOnClickListener { testApi() }
@@ -191,16 +193,18 @@ internal class ProviderSetupView(
         baseUrl.setText(saved?.baseUrl?.takeIf { it.isNotBlank() } ?: AiProviderStore.defaultBaseUrl(provider))
         val customUrl = provider == AiProviderStore.Provider.ZOOMJO || provider == AiProviderStore.Provider.CUSTOM
         baseUrlBlock.visibility = if (customUrl) VISIBLE else GONE
-        modelListButton.visibility = if (provider == AiProviderStore.Provider.GEMINI || provider == AiProviderStore.Provider.GROQ) VISIBLE else GONE
+        modelListButton.visibility = if (provider == AiProviderStore.Provider.GEMINI ||
+            provider == AiProviderStore.Provider.GROQ || provider == AiProviderStore.Provider.OPENROUTER) VISIBLE else GONE
         modelListButton.text = when (provider) {
-            AiProviderStore.Provider.GEMINI -> "دریافت فهرست مدل‌های Gemini"
+            AiProviderStore.Provider.GEMINI -> "مدل‌های پیشنهادی و در دسترس Gemini"
             AiProviderStore.Provider.GROQ -> "دریافت فهرست مدل‌های Groq"
+            AiProviderStore.Provider.OPENROUTER -> "فهرست مدل‌های رایگان Vision"
             else -> "دریافت فهرست مدل‌ها"
         }
         when (provider) {
             AiProviderStore.Provider.GEMINI -> model.hint = "مثلاً gemini-… یا انتخاب از فهرست"
             AiProviderStore.Provider.GROQ -> model.hint = "شناسه مدل بینایی Groq را وارد یا انتخاب کن"
-            AiProviderStore.Provider.OPENROUTER -> model.hint = "مثلاً provider/model"
+            AiProviderStore.Provider.OPENROUTER -> model.hint = "Gemma 4 رایگان با پشتیبانی تصویر"
             else -> model.hint = "شناسه مدل سرویس را وارد کن"
         }
         setStatus(
@@ -224,20 +228,25 @@ internal class ProviderSetupView(
         onLoadModels(selected, key) { models, error ->
             modelListButton.isEnabled = true
             modelListButton.text = when (selected) {
-                AiProviderStore.Provider.GEMINI -> "دریافت فهرست مدل‌های Gemini"
+                AiProviderStore.Provider.GEMINI -> "مدل‌های پیشنهادی و در دسترس Gemini"
                 AiProviderStore.Provider.GROQ -> "دریافت فهرست مدل‌های Groq"
+                AiProviderStore.Provider.OPENROUTER -> "فهرست مدل‌های رایگان Vision"
                 else -> "دریافت فهرست مدل‌ها"
             }
             if (models == null) {
                 setStatus(false, error ?: "دریافت فهرست مدل‌ها ناموفق بود.")
                 return@onLoadModels
             }
-            val labels = models.map { it.id }
-            model.setAdapter(ArrayAdapter(context, android.R.layout.simple_dropdown_item_1line, labels))
-            if (labels.isNotEmpty()) {
+            val adapter = ArrayAdapter(context, android.R.layout.simple_dropdown_item_1line, models)
+            model.setAdapter(adapter)
+            model.setOnItemClickListener { parent, _, position, _ ->
+                val option = parent.getItemAtPosition(position) as? AiProviderClient.ModelOption
+                if (option != null) model.setText(option.id, false)
+            }
+            if (models.isNotEmpty()) {
                 model.showDropDown()
-                setStatus(true, "${labels.size} مدل دریافت شد؛ یکی را انتخاب کن یا شناسه دیگری وارد کن.")
-            } else setStatus(false, "مدلی برای این کلید پیدا نشد.")
+                setStatus(true, "${models.size} مدل دریافت شد؛ مدل‌های برچسب‌خورده رایگان پیشنهاد شده‌اند. می‌توانی شناسه را دستی هم وارد کنی.")
+            } else setStatus(false, "مدل رایگان Vision در دسترس پیدا نشد؛ شناسه را دستی وارد کن.")
         }
     }
 

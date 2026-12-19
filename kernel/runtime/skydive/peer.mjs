@@ -68,5 +68,10 @@ async function receiveNative({type, value, id}) {
   } else if (type === 'event') {
     await session.receive(value);
   } else if (type === 'interrupt') stream?.redirect({forgetPictures:true});
+  else if (type === 'typed') {
+    const text = typeof value?.text === 'string' ? value.text.trim() : '';
+    if (!text || text.length > 8192) throw Error('Invalid typed command');
+    await session.append(text);
+  }
 }
 globalThis.pump = () => { receiveNative(JSON.parse(takeMessage())).catch(finish); };
