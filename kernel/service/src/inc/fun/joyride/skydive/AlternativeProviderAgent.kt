@@ -1,6 +1,9 @@
 package inc.`fun`.joyride.skydive
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -353,8 +356,12 @@ internal class AlternativeProviderAgent(
     }
 
     /** Opens one mono PCM16 microphone and feeds the recognizer through a pipe. */
+    @SuppressLint("MissingPermission")
     private fun startAudioSource(): ParcelFileDescriptor {
         stopAudioSource()
+        if (owner.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            throw SecurityException("Microphone permission is not granted")
+        }
         val minimum = AudioRecord.getMinBufferSize(
             AUDIO_SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
         )
