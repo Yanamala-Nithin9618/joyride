@@ -166,7 +166,7 @@ internal class ProviderSetupView(
         content.addView(testButton, topMargin(10).apply { height = dp(50) })
         content.addView(formError, topMargin(7))
         content.addView(saveButton, topMargin(16).apply { height = dp(56) })
-        content.addView(body("میکروفون همیشه روشن نیست؛ برای هر فرمان باید «گوش دادن» را از اعلان فعال کنی. هنگام کنترل، تصویر صفحه و صدای همان فرمان به سرویس انتخاب‌شده ارسال می‌شود."), topMargin(14))
+        content.addView(body("پس از شروع جلسه، گوش‌دادن خودکار فعال می‌ماند و بعد از هر پاسخ دوباره ادامه پیدا می‌کند. برای پایان‌دادن به گوش‌دادن، جلسه را متوقف کن. صدای گفتار برای تشخیص متن به سرویس گفتار اندروید می‌رود و تصویر صفحه و متن فرمان به سرویس هوش مصنوعی انتخاب‌شده ارسال می‌شود."), topMargin(14))
 
         modelListButton.setOnClickListener { loadModels() }
         testButton.setOnClickListener { testApi() }

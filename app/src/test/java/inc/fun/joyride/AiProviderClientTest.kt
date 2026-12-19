@@ -2,6 +2,8 @@ package inc.`fun`.joyride
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.json.JSONObject
 
@@ -41,6 +43,18 @@ class AiProviderClientTest {
     @Test fun groqUsesOfficialOpenAiCompatibleBaseUrl() {
         assertEquals("https://api.groq.com/openai/v1",
             AiProviderStore.defaultBaseUrl(AiProviderStore.Provider.GROQ))
+    }
+
+
+    @Test fun groqVisionModelAllowlistExcludesTextOnlyModels() {
+        assertTrue(AiProviderClient.isKnownGroqVisionModel("qwen/qwen3.8-27b"))
+        assertTrue(AiProviderClient.isKnownGroqVisionModel("meta-models/muse-spark-open"))
+        assertFalse(AiProviderClient.isKnownGroqVisionModel("llama-3.3-70b-versatile"))
+    }
+
+    @Test fun parsesCodeFencedJsonWithoutOptionalDoneField() {
+        val parsed = AiProviderClient.parseAgentResponse("```json\n{\"say\":\"ok\",\"actions\":[]}\n```")
+        assertEquals("ok", parsed.getString("say"))
     }
 
     @Test fun rejectsNonJsonModelOutput() {

@@ -125,7 +125,8 @@ class AiProviderStore(context: Context) {
         }
 
         fun defaultModel(provider: Provider): String = when (provider) {
-            Provider.GEMINI, Provider.GROQ -> ""
+            Provider.GEMINI -> ""
+            Provider.GROQ -> "qwen/qwen3.8-27b"
             Provider.OPENROUTER -> "openrouter/auto"
             Provider.ZOOMJO, Provider.CUSTOM, Provider.CHATGPT -> ""
         }

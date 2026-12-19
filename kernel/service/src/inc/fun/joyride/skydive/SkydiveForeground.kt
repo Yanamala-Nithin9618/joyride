@@ -88,7 +88,7 @@ class SkydiveForeground : android.app.Service() {
         val manager = getSystemService(NotificationManager::class.java)!!
         manager.createNotificationChannel(NotificationChannel("session", getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW))
         val note = buildSessionNotification(
-            if (alternative) "برای گفتن فرمان، «گوش دادن» را بزن."
+            if (alternative) "گوش‌دادن خودکار پس از آماده‌شدن موتور صدا آغاز می‌شود."
             else if (voiceSession) "میکروفون خاموش است؛ برای صحبت از اعلان فعالش کن."
             else "Tap to stop sharing and control"
         )
@@ -133,7 +133,7 @@ class SkydiveForeground : android.app.Service() {
             else -> null
         }
         val label = when {
-            alternativeSession -> "گوش دادن"
+            alternativeSession -> "شروع دوبارهٔ گوش‌دادن"
             voiceSession && microphoneEnabled -> "خاموش‌کردن میکروفون"
             voiceSession -> "فعال‌کردن میکروفون"
             else -> null

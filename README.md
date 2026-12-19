@@ -15,13 +15,13 @@ https://github.com/user-attachments/assets/b813320c-8d24-4f45-96f4-c1636f3f0c61
 3. Tap **Enable app access**, then turn on [**Joyride Controls**](docs/controls.jpg) in Android’s Accessibility settings.
 4. Tap **Start**.
 
-Alternative providers use the enabled Joyride Accessibility service to capture screenshots and perform actions; they do not request the separate MediaProjection screen-sharing dialog. They use a screenshot-and-action loop with a vision-capable model. Gemini uses its `generateContent` API. OpenRouter uses the Responses API and its image-input format. ZoomJo and custom endpoints use an OpenAI-compatible `/chat/completions` endpoint and must accept image input. Each provider keeps its own encrypted configuration. For ZoomJo and custom endpoints, enter the HTTPS API base URL and model ID. API keys are encrypted with Android Keystore.
+Alternative providers use the enabled Joyride Accessibility service to capture screenshots and perform actions; they do not request the separate MediaProjection screen-sharing dialog. They use a screenshot-and-action loop with a vision-capable model. Gemini uses its `generateContent` API. OpenRouter uses the OpenAI-compatible Chat Completions API with image input. ZoomJo and custom endpoints use an OpenAI-compatible `/chat/completions` endpoint and must accept image input. Each provider keeps its own encrypted configuration. For ZoomJo and custom endpoints, enter the HTTPS API base URL and model ID. API keys are encrypted with Android Keystore.
 
 To launch from Quick Settings, open the **•••** menu, choose **Add to Quick Settings**, and confirm. Tap the Joyride tile to start a session. When it shows **Active**, tap it again to stop sharing.
 
 To add a home screen widget, open the **•••** menu and choose [**Add Widget to Home**](docs/widget.png). Tap Joy in the widget to start a session. The widget stays empty until the session ends and Joy returns.
 
-During a ChatGPT session, Joyride shares screen and microphone streams with OpenAI. With an alternative provider, Joyride sends screenshots and the recognized speech text to the selected API; Android's speech-recognition service processes microphone input and Android text-to-speech speaks the response. Alternative providers must support vision and the documented action JSON format. Return to Joyride and tap **Stop** to end a session. Sessions end automatically after 10 minutes.
+During a ChatGPT session, Joyride shares screen and microphone streams with OpenAI. With an alternative provider, Joyride automatically restarts speech recognition after each response; it sends screenshots and recognized speech text to the selected API, then uses Android text-to-speech for the reply. This is an automatic turn-based loop, not a full-duplex realtime audio stream. Alternative providers must support vision and the documented action JSON format. Return to Joyride and tap **Stop** to end a session. Sessions end automatically after 10 minutes.
 
 راهنمای فارسی اتصال چندمدلی: [MULTIPROVIDER_FA.md](MULTIPROVIDER_FA.md)
 

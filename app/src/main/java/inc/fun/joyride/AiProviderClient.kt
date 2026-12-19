@@ -14,17 +14,20 @@ import javax.net.ssl.HttpsURLConnection
 /** Vision requests, provider health checks, and live model discovery. */
 internal object AiProviderClient {
     private val SYSTEM_PROMPT = """
-You are Joy, an Android screen-control assistant. You receive a screenshot and a spoken user request.
-Return ONLY one JSON object with this exact shape:
-{"say":"short Persian response","done":false,"actions":[{"type":"tap","x":120,"y":300}]}
+You are Joy, an Android screen-control assistant. You receive one screenshot and a spoken user request.
+Return ONLY valid JSON, with no Markdown or text outside it, using this exact shape:
+{"say":"brief, natural Persian response","done":false,"actions":[{"type":"tap","x":120,"y":300}]}
+When a task needs an action, return EXACTLY ONE action in the actions array. Never batch multiple actions from the same screenshot. The app will take a new screenshot after that action.
 Allowed actions:
-- tap: x,y in screenshot pixel coordinates.
-- swipe: fromX,fromY,toX,toY in screenshot pixel coordinates.
-- type: text.
+- tap: integer x,y in PIXELS of the supplied screenshot.
+- swipe: integer fromX,fromY,toX,toY in PIXELS of the supplied screenshot.
+- type: text to enter in the currently focused, non-sensitive text field.
 - key: key is one of back, enter, tab, escape.
 - wait: ms, from 100 to 1500.
-- done: no parameters; end this request.
-Use only actions needed for the user's explicit request. Do not guess credentials, read or disclose passwords, OTPs, payment details, private messages, or other sensitive information. Do not confirm purchases, payments, posts, messages, deletions, or other external side effects unless the user clearly requested that exact action. Ask before irreversible or consequential actions. Never attempt security bypasses. If the screen is unclear, explain briefly in say and do not invent coordinates. Coordinates refer to the supplied image, whose exact dimensions are included in the user message.
+- done: set done=true and actions=[] when the request is complete or no action is needed.
+Coordinates must be within the exact screenshot dimensions written in the user message. Never use normalized 0..1 or 0..1000 coordinates. Inspect the screenshot carefully and use the center of the intended visible control.
+Use only actions needed for the user's explicit request. Never guess credentials, read or disclose passwords, OTPs, payment details, private messages, or other sensitive information. Do not confirm purchases, payments, posts, messages, deletions, or other external side effects unless the user clearly requested that exact action. Ask before irreversible or consequential actions. Never attempt security bypasses. If the screen is unclear or the required control is not visible, explain briefly in say and return no actions.
+Keep say concise and in Persian. Do not claim an action succeeded unless the app has sent you a fresh screenshot showing the result.
 """.trimIndent()
 
     data class ModelOption(val id: String, val displayName: String = id)
@@ -40,10 +43,13 @@ Use only actions needed for the user's explicit request. Do not guess credential
                 config, instruction, base64, width, height,
                 "https://openrouter.ai/api/v1"
             )
-            AiProviderStore.Provider.GROQ -> openAiCompatible(
-                config, instruction, base64, width, height,
-                AiProviderStore.defaultBaseUrl(AiProviderStore.Provider.GROQ)
-            )
+            AiProviderStore.Provider.GROQ -> {
+                if (config.model.isBlank()) throw IllegalArgumentException("ابتدا یک مدل بینایی Groq انتخاب کن.")
+                openAiCompatible(
+                    config, instruction, base64, width, height,
+                    AiProviderStore.defaultBaseUrl(AiProviderStore.Provider.GROQ)
+                )
+            }
             AiProviderStore.Provider.ZOOMJO,
             AiProviderStore.Provider.CUSTOM -> openAiCompatible(config, instruction, base64, width, height, config.baseUrl)
             AiProviderStore.Provider.CHATGPT -> error("ChatGPT uses the original Joyride session")
@@ -75,7 +81,7 @@ Use only actions needed for the user's explicit request. Do not guess credential
                         "${AiProviderStore.defaultBaseUrl(provider)}/models",
                         "GET", apiKey, null, geminiKey = false
                     )
-                    parseOpenAiModels(json)
+                    parseOpenAiModels(json).filter { isKnownGroqVisionModel(it.id) }
                 }
                 else -> throw IllegalArgumentException("فهرست مدل برای این سرویس در دسترس نیست؛ شناسه مدل را دستی وارد کن.")
             }
@@ -167,10 +173,16 @@ Use only actions needed for the user's explicit request. Do not guess credential
                 .put("url", "data:image/jpeg;base64,$image").put("detail", "high")))
         val body = JSONObject()
             .put("model", config.model)
-            .put("max_tokens", 900)
+            // Current Groq vision examples use max_completion_tokens. Other OpenAI-compatible
+            // services commonly use max_tokens, so keep their request format unchanged.
+            .put(if (config.provider == AiProviderStore.Provider.GROQ) "max_completion_tokens" else "max_tokens", 1_200)
+            .put("temperature", 0.1)
             .put("messages", JSONArray()
                 .put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
                 .put(JSONObject().put("role", "user").put("content", content)))
+        if (config.provider == AiProviderStore.Provider.GROQ) {
+            body.put("response_format", JSONObject().put("type", "json_object"))
+        }
         val result = requestJson(chatCompletionsUrl(base), "POST", config.apiKey, body, geminiKey = false)
         val message = result.getJSONArray("choices").getJSONObject(0).getJSONObject("message")
         val contentValue = message.opt("content")
@@ -179,7 +191,7 @@ Use only actions needed for the user's explicit request. Do not guess credential
             is JSONArray -> buildString {
                 for (i in 0 until contentValue.length()) {
                     val part = contentValue.optJSONObject(i) ?: continue
-                    append(part.optString("text"))
+                    if (part.has("text")) append(part.optString("text"))
                 }
             }
             else -> throw IOException("Provider returned no text")
@@ -237,11 +249,44 @@ Use only actions needed for the user's explicit request. Do not guess credential
         }
     }
 
+    internal fun isKnownGroqVisionModel(id: String): Boolean = id.trim().lowercase() in setOf(
+        "qwen/qwen3.8-27b",
+        "meta-models/muse-spark-open"
+    )
+
     fun parseAgentResponse(response: String): JSONObject {
-        val trimmed = response.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-        val start = trimmed.indexOf('{')
-        val end = trimmed.lastIndexOf('}')
-        require(start >= 0 && end > start) { "Model response was not JSON" }
-        return JSONObject(trimmed.substring(start, end + 1))
+        val text = response.trim()
+            .replace(Regex("(?is)^```(?:json)?\\s*"), "")
+            .replace(Regex("(?is)\\s*```$"), "")
+            .trim()
+        val start = text.indexOf('{')
+        require(start >= 0) { "مدل پاسخ JSON برنگرداند." }
+        var depth = 0
+        var quoted = false
+        var escaped = false
+        var end = -1
+        for (index in start until text.length) {
+            val char = text[index]
+            if (quoted) {
+                if (escaped) escaped = false
+                else if (char == '\\') escaped = true
+                else if (char == '"') quoted = false
+            } else {
+                when (char) {
+                    '"' -> quoted = true
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) { end = index; break }
+                    }
+                }
+            }
+        }
+        require(end > start) { "ساختار JSON پاسخ مدل ناقص است." }
+        val result = JSONObject(text.substring(start, end + 1))
+        require(result.has("say") && result.opt("actions") is JSONArray) {
+            "ساختار فرمان مدل معتبر نیست."
+        }
+        return result
     }
 }
