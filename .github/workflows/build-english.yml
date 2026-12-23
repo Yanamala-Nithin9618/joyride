@@ -1,9 +1,9 @@
-name: Build English-Telugu APK
+name: Joyride localized APK
 on:
   workflow_dispatch:
     inputs:
       lang:
-        description: Voice language
+        description: Setup interface and voice language
         type: choice
         options: [en-IN, te-IN]
         default: en-IN
@@ -16,21 +16,183 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Change language
+      - name: Translate setup, commands and speech
         env:
-          L: ${{ inputs.lang }}
+          LANG_TAG: ${{ inputs.lang }}
         run: |
-          A=kernel/service/src/inc/fun/joyride/skydive/AlternativeProviderAgent.kt
-          C=app/src/main/java/inc/fun/joyride/AiProviderClient.kt
-          sed -i "s/fa-IR/$L/g; s/Locale(\"fa\")/Locale(\"${L%-*}\")/" $A
-          if [ "$L" = te-IN ]; then N=Telugu; else N=English; fi
-          sed -i "s/one Persian user request/one $N user request/; s/brief natural Persian status/brief natural $N status/; s/concise and in Persian/concise and in $N/" $C
-          grep -n "$L" $A
+          python3 - <<'PYTHON'
+          import os, re
+          from pathlib import Path
+          tag = os.environ['LANG_TAG']
+          idx = ['en-IN','te-IN'].index(tag)
+          language = ['English','Telugu'][idx]
+          labels = {
+              "روش‌های دیگر": ["Other options", "ఇతర ఎంపికలు"],
+              "پیشنهاد اول · Gemini 3.8 Flash · رایگان · مناسب کنترل صفحه": ["Gemini 3.8 Flash · Recommended · Free · Screen control", "Gemini 3.8 Flash · సిఫార్సు · ఉచితం · స్క్రీన్ నియంత్రణ"],
+              "پیشنهاد سبک · Gemini 3.5 Flash-Lite · رایگان · مناسب کنترل صفحه": ["Gemini 3.5 Flash-Lite · Lightweight · Free · Screen control", "Gemini 3.5 Flash-Lite · తేలికైనది · ఉచితం · స్క్రీన్ నియంత్రణ"],
+              "پیشنهاد اول · Gemma 4 26B A4B · رایگان · Vision و JSON": ["Gemma 4 26B A4B · First choice · Free · Vision and JSON", "Gemma 4 26B A4B · మొదటి ఎంపిక · ఉచితం · Vision, JSON"],
+              "پیشنهاد دوم · Gemma 4 31B · رایگان · Vision و JSON": ["Gemma 4 31B · Second choice · Free · Vision and JSON", "Gemma 4 31B · రెండో ఎంపిక · ఉచితం · Vision, JSON"],
+              "ابتدا یک مدل بینایی Groq انتخاب کن.": ["Choose a Groq vision model first.", "ముందుగా Groq విజన్ మోడల్‌ను ఎంచుకోండి."],
+              "ابتدا API Key را وارد کن.": ["Enter your API key first.", "ముందుగా API కీని నమోదు చేయండి."],
+              "فهرست مدل برای این سرویس در دسترس نیست؛ شناسه مدل را دستی وارد کن.": ["Model list unavailable. Enter a model ID manually.", "మోడల్ జాబితా అందుబాటులో లేదు. మోడల్ ID నమోదు చేయండి."],
+              "API Key وارد نشده است.": ["API key missing.", "API కీ లేదు."],
+              "مدل انتخاب یا وارد نشده است.": ["No model selected.", "మోడల్ ఎంచుకోలేదు."],
+              "برای ChatGPT از ورود اصلی استفاده کن.": ["Use the main sign-in for ChatGPT.", "ChatGPT కోసం ప్రధాన లాగిన్ వాడండి."],
+              "ساخت تصویر آزمایشی ناموفق بود.": ["Could not create the test image.", "పరీక్ష చిత్రం సృష్టించలేకపోయాం."],
+              "این فقط یک آزمون اتصال است. تصویر آزمایشی را دریافت کردی؟ پاسخ کوتاه فارسی بده و هیچ اقدامی انجام نده.": ["Connection test only. Did you receive the test image? Reply briefly in English and take no action.", "ఇది కనెక్షన్ పరీక్ష మాత్రమే. పరీక్ష చిత్రం అందిందా? తెలుగులో క్లుప్తంగా జవాబివ్వండి. ఏ చర్యా తీసుకోకండి."],
+              "مدل پاسخی برنگرداند.": ["No response from the model.", "మోడల్ స్పందించలేదు."],
+              "API پاسخ می‌دهد؛ مدل تصویر آزمایشی را دریافت کرد و پاسخ داد.": ["API connected. The model received the image and replied.", "API కనెక్ట్ అయింది. మోడల్ చిత్రాన్ని అందుకుని స్పందించింది."],
+              "$name · رایگان · Vision": ["$name · Free · Vision", "$name · ఉచితం · Vision"],
+              "مدل پاسخ JSON برنگرداند.": ["The model did not return JSON.", "మోడల్ JSON పంపలేదు."],
+              "ساختار JSON پاسخ مدل ناقص است.": ["Incomplete JSON response.", "JSON సమాధానం అసంపూర్ణంగా ఉంది."],
+              "ساختار فرمان مدل معتبر نیست.": ["Invalid command format.", "ఆదేశం సరైన రూపంలో లేదు."],
+              "مدل بیش از یک فرمان برای یک تصویر فرستاده است.": ["Multiple commands received for one image.", "ఒక చిత్రానికి అనేక ఆదేశాలు వచ్చాయి."],
+              "ZoomJo / API سازگار با OpenAI": ["ZoomJo / OpenAI-compatible API", "ZoomJo / OpenAI అనుకూల API"],
+              "API سفارشی سازگار با OpenAI": ["Custom OpenAI-compatible API", "సొంత OpenAI అనుకూల API"],
+              "ذخیره تنظیمات انجام نشد.": ["Could not save settings.", "సెట్టింగ్‌లు సేవ్ కాలేదు."],
+              "API پاسخ نداد": ["API failed", "API స్పందించలేదు"],
+              "دریافت مدل‌ها ناموفق بود.": ["Could not load models.", "మోడల్‌లు లోడ్ కాలేదు."],
+              "تنظیمات اتصال هوش مصنوعی": ["AI connection settings", "AI కనెక్షన్ సెట్టింగ్‌లు"],
+              "مدل را انتخاب یا دستی وارد کن": ["Select or enter a model", "మోడల్ ఎంచుకోండి లేదా నమోదు చేయండి"],
+              "دریافت فهرست مدل‌ها": ["Get model list", "మోడల్ జాబితా పొందండి"],
+              "تست API": ["Test API", "API పరీక్షించండి"],
+              "ذخیره و ادامه": ["Save and continue", "సేవ్ చేసి కొనసాగండి"],
+              "هنوز اتصالی بررسی نشده است.": ["Connection not tested yet.", "కనెక్షన్ ఇంకా పరీక్షించలేదు."],
+              "‹   بازگشت": ["‹   Back", "‹   వెనక్కి"],
+              "اتصال به هوش مصنوعی": ["Connect to AI", "AIకి కనెక్ట్ అవ్వండి"],
+              "ارائه‌دهنده را انتخاب کن و با کلید API خودت متصل شو.": ["Choose a provider and enter your API key.", "సర్వీస్ ఎంచుకుని మీ API కీ నమోదు చేయండి."],
+              "اتصال مستقل از حساب ChatGPT": ["Separate from your ChatGPT account", "మీ ChatGPT ఖాతాకు వేరుగా"],
+              "کلید API فقط روی دستگاه و به‌صورت رمزگذاری‌شده ذخیره می‌شود.": ["Your API key is stored encrypted on this device only.", "మీ API కీ ఈ పరికరంలో మాత్రమే ఎన్‌క్రిప్ట్ చేసి నిల్వ చేస్తాం."],
+              "پلتفرم": ["Provider", "సర్వీస్"],
+              "کلید API": ["API key", "API కీ"],
+              "مدل": ["Model", "మోడల్"],
+              "برای کنترل صفحه، مدل انتخابی باید ورودی تصویر (Vision) را پشتیبانی کند.": ["Screen control requires a model that accepts images (Vision).", "స్క్రీన్ నియంత్రణకు చిత్రాలను గుర్తించే మోడల్ అవసరం."],
+              "پیشنهادهای رایگان Gemini: 3.8 Flash و 3.5 Flash-Lite. پیشنهادهای رایگان OpenRouter: Gemma 4 26B A4B و Gemma 4 31B. این فهرست‌ها برای مدل‌های دارای ورودی تصویر محدود شده‌اند؛ سهمیه و دسترس‌پذیری رایگان ممکن است تغییر کند.": ["Suggested models include Gemini 3.8 Flash, 3.5 Flash-Lite and OpenRouter Gemma 4 26B A4B or 31B. Check current availability, pricing and quotas with your provider.", "Gemini 3.8 Flash, 3.5 Flash-Lite లేదా OpenRouter Gemma 4 26B A4B, 31B ప్రయత్నించండి. అందుబాటు, ధరలు, పరిమితులు సర్వీస్‌లో చూడండి."],
+              "آدرس API": ["API URL", "API చిరునామా"],
+              "آدرس باید HTTPS باشد و با قالب Chat Completions سازگار باشد.": ["Use an HTTPS URL compatible with Chat Completions.", "Chat Completionsకు అనుకూలమైన HTTPS చిరునామా వాడండి."],
+              "وضعیت اتصال": ["Connection status", "కనెక్షన్ స్థితి"],
+              "پس از شروع جلسه، میکروفون به‌صورت خودکار فعال می‌شود. با دکمهٔ شناور می‌توانی آن را روشن یا خاموش کنی. صدای گفتار برای تشخیص متن به سرویس گفتار اندروید می‌رود و تصویر صفحه و متن فرمان به سرویس هوش مصنوعی انتخاب‌شده ارسال می‌شود.": ["The microphone turns on automatically when a session starts. Use the floating button to turn it on or off.", "సెషన్ మొదలైనప్పుడు మైక్ దానంతట అదే ఆన్ అవుతుంది. ఫ్లోటింగ్ బటన్‌తో ఆన్ లేదా ఆఫ్ చేయండి."],
+              "مدل‌های پیشنهادی و در دسترس Gemini": ["Available Gemini models", "అందుబాటులో ఉన్న Gemini మోడల్‌లు"],
+              "دریافت فهرست مدل‌های Groq": ["Get Groq models", "Groq మోడల్‌లు పొందండి"],
+              "فهرست مدل‌های رایگان Vision": ["Free vision models", "ఉచిత విజన్ మోడల్‌లు"],
+              "مثلاً gemini-… یا انتخاب از فهرست": ["Enter gemini-… or choose from the list", "gemini-… నమోదు చేయండి లేదా జాబితాలో ఎంచుకోండి"],
+              "شناسه مدل بینایی Groq را وارد یا انتخاب کن": ["Select or enter a Groq vision model ID", "Groq విజన్ మోడల్ ID ఎంచుకోండి లేదా నమోదు చేయండి"],
+              "Gemma 4 رایگان با پشتیبانی تصویر": ["Free Gemma 4 with image support", "చిత్రాలకు మద్దతిచ్చే ఉచిత Gemma 4"],
+              "شناسه مدل سرویس را وارد کن": ["Enter a model ID", "మోడల్ ID నమోదు చేయండి"],
+              "تنظیمات این سرویس ذخیره شده است؛ برای بررسی اتصال، «تست API» را بزن.": ["Settings saved. Tap Test API to check the connection.", "సెట్టింగ్‌లు సేవ్ అయ్యాయి. కనెక్షన్ కోసం API పరీక్షించండి."],
+              "برای این سرویس هنوز تنظیماتی ذخیره نشده است.": ["No settings saved for this provider yet.", "ఈ సర్వీస్‌కు ఇంకా సెట్టింగ్‌లు సేవ్ కాలేదు."],
+              "در حال دریافت فهرست…": ["Loading…", "లోడ్ అవుతోంది…"],
+              "در حال دریافت فهرست مدل‌ها از سرویس…": ["Getting models from the provider…", "మోడల్‌లు పొందుతున్నాం…"],
+              "دریافت فهرست مدل‌ها ناموفق بود.": ["Could not get the model list.", "మోడల్ జాబితా అందలేదు."],
+              "${models.size} مدل دریافت شد؛ مدل‌های برچسب‌خورده رایگان پیشنهاد شده‌اند. می‌توانی شناسه را دستی هم وارد کنی.": ["Loaded ${models.size} models. You can also enter an ID manually.", "మొత్తం ${models.size} మోడల్‌లు వచ్చాయి. స్వయంగా ID నమోదు చేయవచ్చు."],
+              "مدل رایگان Vision در دسترس پیدا نشد؛ شناسه را دستی وارد کن.": ["No free vision model found. Enter an ID manually.", "ఉచిత విజన్ మోడల్ లేదు. ID నమోదు చేయండి."],
+              "در حال آزمایش…": ["Testing…", "పరీక్షిస్తున్నాం…"],
+              "در حال ارسال درخواست آزمایشی به API…": ["Sending a test request…", "పరీక్ష అభ్యర్థన పంపుతున్నాం…"],
+              "API Key را وارد کن.": ["Enter your API key.", "మీ API కీ నమోదు చేయండి."],
+              "مدل را از فهرست انتخاب یا دستی وارد کن.": ["Select or enter a model.", "మోడల్ ఎంచుకోండి లేదా నమోదు చేయండి."],
+              "آدرس API معتبر با HTTPS وارد کن.": ["Enter a valid HTTPS API URL.", "సరైన HTTPS API చిరునామా నమోదు చేయండి."],
+              "انجام شد": ["Done", "పూర్తయింది"],
+              "رایگان": ["Free", "ఉచితం"],
+              "موتور صدای فارسی در دسترس نیست؛ دادهٔ صدای فارسی را در تنظیمات اندروید نصب کن.": ["Install the selected voice in Android settings.", "ఆండ్రాయిడ్ సెట్టింగ్‌లలో ఎంచుకున్న వాయిస్ ఇన్‌స్టాల్ చేయండి."],
+              "گوش‌دادن خودکار فعال شد.": ["Automatic listening enabled.", "ఆటోమేటిక్‌గా వినడం ప్రారంభమైంది."],
+              "صدای فارسی روی دستگاه موجود نیست. دادهٔ گفتار فارسی را نصب کن.": ["Voice unavailable. Install speech data for this language.", "వాయిస్ అందుబాటులో లేదు. ఈ భాషకు వాయిస్ డేటా ఇన్‌స్టాల్ చేయండి."],
+              "در حال آماده‌سازی میکروفون…": ["Preparing microphone…", "మైక్ సిద్ధం చేస్తున్నాం…"],
+              "نشست گفتار پایان یافت.": ["Speech session ended.", "వాయిస్ సెషన్ ముగిసింది."],
+              "پاسخ صوتی پخش نشد؛ گوش‌دادن خودکار ادامه دارد.": ["Playback failed. Listening continues.", "సమాధానం వినిపించలేదు. వినడం కొనసాగుతోంది."],
+              "میکروفون خاموش شد.": ["Microphone off.", "మైక్ ఆఫ్ అయింది."],
+              "میکروفون روشن شد؛ گوش‌دادن پیوسته فعال است.": ["Microphone on. Continuous listening enabled.", "మైక్ ఆన్ అయింది. నిరంతరం వింటున్నాం."],
+              "فرمان قبلی هنوز در حال اجراست؛ پس از پایان، دوباره تلاش کن.": ["Previous command still running. Try again later.", "మునుపటి ఆదేశం అమలవుతోంది. తర్వాత ప్రయత్నించండి."],
+              "گوش می‌دهم…": ["Listening…", "వింటున్నాను…"],
+              "نشست تشخیص گفتار بسته شد.": ["Recognition session closed.", "వాయిస్ గుర్తింపు ఆగింది."],
+              "مجوز میکروفون داده نشده است.": ["Microphone permission missing.", "మైక్ అనుమతి లేదు."],
+              "موتور تشخیص گفتار مشغول است.": ["Speech recognizer busy.", "వాయిస్ గుర్తింపు సేవ బిజీగా ఉంది."],
+              "اتصال سرویس تشخیص گفتار قطع شد.": ["Speech service disconnected.", "వాయిస్ సేవకు కనెక్షన్ పోయింది."],
+              "موتور گفتار نشست پیوسته را نپذیرفت.": ["Continuous speech session rejected.", "నిరంతర వాయిస్ సెషన్ అనుమతించబడలేదు."],
+              "نشست تشخیص گفتار با خطا بسته شد.": ["Speech recognition failed.", "వాయిస్ గుర్తింపు విఫలమైంది."],
+              "موتور گفتار این دستگاه از دریافت پیوسته پشتیبانی نمی‌کند؛ برای جلوگیری از باز و بسته‌شدن میکروفون، آن را متوقف کردم.": ["Continuous input unsupported. Microphone paused to prevent repeated restarts.", "నిరంతర ఇన్‌పుట్‌కు మద్దతు లేదు. పదేపదే ప్రారంభం కాకుండా మైక్ ఆపాం."],
+              "نشست تشخیص گفتار پایان یافت.": ["Recognition session ended.", "వాయిస్ గుర్తింపు సెషన్ ముగిసింది."],
+              "فرمان دریافت شد؛ در حال بررسی صفحه و اجرای آن…": ["Command received. Checking the screen…", "ఆదేశం అందింది. స్క్రీన్ పరిశీలిస్తున్నాం…"],
+              "کلید یا دسترسی سرویس هوش مصنوعی معتبر نیست. تنظیمات API را بررسی کن.": ["Check your API key and service access.", "మీ API కీ, సర్వీస్ అనుమతులు చూడండి."],
+              "محدودیت درخواست سرویس فعال شده است. کمی بعد دوباره تلاش می‌کنم.": ["Rate limit reached. Retrying shortly.", "అభ్యర్థనల పరిమితి చేరింది. మళ్లీ ప్రయత్నిస్తాం."],
+              "برنامه‌ای برای کنترل پیدا نشد. ابتدا برنامهٔ موردنظرت را باز کن.": ["Open the app you want to control first.", "ముందుగా మీరు నియంత్రించాలనుకునే యాప్ తెరవండి."],
+              "صفحه هنگام پردازش تغییر کرد؛ فرمان را دوباره بده.": ["Screen changed. Repeat the command.", "స్క్రీన్ మారింది. ఆదేశం మళ్లీ చెప్పండి."],
+              "مدل انتخابی ورودی تصویر را پشتیبانی نمی‌کند. یک مدل Vision انتخاب کن.": ["Choose a model that accepts images.", "చిత్రాలను గుర్తించే మోడల్ ఎంచుకోండి."],
+              "اجرای فرمان ناموفق بود. اتصال، مدل و مجوز Accessibility را بررسی کن.": ["Command failed. Check connection, model and Accessibility permission.", "ఆదేశం విఫలమైంది. కనెక్షన్, మోడల్, Accessibility అనుమతి చూడండి."],
+              "پشتیبانی از میکروفون پیوسته به Android 13 یا بالاتر نیاز دارد.": ["Continuous listening requires Android 13 or newer.", "నిరంతరం వినడానికి Android 13 లేదా ఆపై వెర్షన్ అవసరం."],
+              "میکروفون پیوسته فعال است؛ منتظر فرمان هستم.": ["Microphone on. Waiting for a command.", "మైక్ ఆన్‌లో ఉంది. ఆదేశం కోసం వేచి ఉన్నాం."],
+              "فعال‌سازی میکروفون پیوسته ناموفق بود": ["Continuous microphone failed", "నిరంతర మైక్ విఫలమైంది"],
+              "میکروفون پیوسته در این دستگاه فعال نشد؛ می‌توانی از فرمان متنی استفاده کنی.": ["Continuous listening unavailable. Type your command.", "నిరంతరం వినడం కుదరలేదు. ఆదేశం టైప్ చేయండి."],
+              "جریان ورودی میکروفون قطع شد.": ["Microphone input interrupted.", "మైక్ ఇన్‌పుట్ ఆగింది."],
+              "$reason برای جلوگیری از چرخهٔ تکراری، میکروفون متوقف شد؛ از دکمهٔ میکروفون دوباره فعالش کن.": ["$reason Microphone paused to prevent repeated restarts. Tap the mic to resume.", "$reason మైక్ ఆపాం. కొనసాగించడానికి మైక్ నొక్కండి."],
+              "انجام شد.": ["Done.", "పూర్తయింది."],
+              "فرمان پردازش شد؛ برای شنیدن پاسخ، صدای فارسی را در تنظیمات Text-to-speech نصب کن.": ["Command processed. Install the selected voice in Text-to-speech settings to hear replies.", "ఆదేశం పూర్తయింది. జవాబులు వినడానికి Text-to-speech సెట్టింగ్‌లలో వాయిస్ ఇన్‌స్టాల్ చేయండి."],
+              "فرمان پردازش شد.": ["Command processed.", "ఆదేశం పూర్తయింది."],
+              "پاسخ آماده شد؛ گوش‌دادن خودکار روشن می‌ماند.": ["Reply ready. Listening remains on.", "జవాబు సిద్ధం. వినడం కొనసాగుతోంది."],
+              "صفحه را بررسی کردم، اما فرمان قابل اجرایی پیدا نکردم.": ["I checked the screen but found no action to take.", "స్క్రీన్ పరిశీలించాను. అమలు చేయగల చర్య ఏదీ కనిపించలేదు."],
+              "در حال تحلیل صفحه…": ["Checking the screen…", "స్క్రీన్ పరిశీలిస్తున్నాం…"],
+              "در حال بررسی نتیجهٔ فرمان قبلی…": ["Checking the previous result…", "మునుపటి ఫలితం పరిశీలిస్తున్నాం…"],
+              "پاسخ مدل برای اجرای فرمان معتبر نبود؛ دوباره تلاش کن.": ["Invalid model response. Try again.", "మోడల్ జవాబు సరిగ్గా లేదు. మళ్లీ ప్రయత్నించండి."],
+              "در حال اجرای فرمان روی صفحه…": ["Running command…", "ఆదేశం అమలవుతోంది…"],
+              "فرمان اجرا نشد. ممکن است مختصات، صفحه یا فیلد ورودی تغییر کرده باشد؛ دوباره تلاش کن.": ["Command failed. The screen or input may have changed. Try again.", "స్క్రీన్ లేదా ఇన్‌పుట్ మారి ఉండవచ్చు. మళ్లీ ప్రయత్నించండి."],
+              "درخواست تا حدی انجام شد؛ برای ادامه، فرمان دیگری بده.": ["Partly completed. Give another command to continue.", "కొంత పూర్తయింది. కొనసాగించడానికి మరో ఆదేశం ఇవ్వండి."],
+              "جلسهٔ متنی": ["Text session", "టెక్స్ట్ సెషన్"],
+              "در حال گوش‌دادن": ["Listening", "వింటున్నాం"],
+              "میکروفون خاموش": ["Mic off", "మైక్ ఆఫ్"],
+              "تغییر وضعیت میکروفون": ["Toggle microphone", "మైక్ ఆన్ లేదా ఆఫ్ చేయండి"],
+              "نوشتن فرمان": ["Type a command", "ఆదేశం టైప్ చేయండి"],
+              "گوش": ["listen", "వింటు"],
+              "میکروفون": ["microphone", "మైక్"],
+              "در حال": ["ing…", "తోంది…"],
+              "در حال اجرا…": ["Running…", "అమలవుతోంది…"],
+              "پاسخ": ["reply", "జవాబు"],
+              "پاسخ آماده شد": ["Reply ready", "జవాబు సిద్ధం"],
+              "آمادهٔ دریافت فرمان": ["Ready for a command", "ఆదేశానికి సిద్ధం"],
+              "فرمانت را بنویس…": ["Type your command…", "ఆదేశం టైప్ చేయండి…"],
+              "ارسال فرمان": ["Send command", "ఆదేశం పంపండి"],
+              "فرمان را وارد کن": ["Enter a command", "ఆదేశం నమోదు చేయండి"],
+              "فرمان متنی": ["Text command", "టెక్స్ట్ ఆదేశం"],
+              "گوش‌دادن خودکار پس از آماده‌شدن اتصال آغاز می‌شود.": ["Listening starts automatically when connected.", "కనెక్ట్ కాగానే వినడం ప్రారంభమవుతుంది."],
+              "خاموش‌کردن میکروفون": ["Turn off mic", "మైక్ ఆఫ్ చేయండి"],
+              "فعال‌کردن میکروفون": ["Turn on mic", "మైక్ ఆన్ చేయండి"],
+              "میکروفون روشن است؛ گوش‌دادن خودکار فعال شد.": ["Mic on. Automatic listening enabled.", "మైక్ ఆన్ అయింది. వినడం ప్రారంభమైంది."],
+              "میکروفون خاموش شد. برای ادامه، دکمه میکروفون را بزن.": ["Mic off. Tap the mic to resume.", "మైక్ ఆఫ్ అయింది. కొనసాగించడానికి మైక్ నొక్కండి."],
+              "میکروفون روشن است؛ گوش‌دادن خودکار فعال است.": ["Mic on. Listening automatically.", "మైక్ ఆన్‌లో ఉంది. వింటున్నాం."],
+              "اتصال آماده است؛ میکروفون خاموش است.": ["Connected. Mic off.", "కనెక్ట్ అయింది. మైక్ ఆఫ్‌లో ఉంది."],
+              "خطای سیستم": ["System error", "సిస్టమ్ లోపం"],
+              "خطای ناشناخته": ["Unknown error", "తెలియని లోపం"],
+           }
+          changed = []
+          for root in ('app/src/main','kernel/service/src'):
+              for file in Path(root).rglob('*.kt'):
+                  source = file.read_text()
+                  text = source
+                  for old, options in labels.items():
+                      text = text.replace('"'+old+'"', '"'+options[idx]+'"')
+                  for prefix in ('API پاسخ نداد','فعال‌سازی میکروفون پیوسته ناموفق بود'):
+                      text = text.replace('"'+prefix+':', '"'+labels[prefix][idx]+':')
+                  text = text.replace('DIRECTION_RTL','DIRECTION_LTR')
+                  if file.name == 'AlternativeProviderAgent.kt':
+                      text = text.replace('fa-IR',tag).replace('Locale("fa")','Locale("'+tag[:2]+'")')
+                      text = text.replace('persianTtsUnavailable','selectedTtsUnavailable')
+                      assert text.count(tag) >= 3
+                  if file.name == 'AiProviderClient.kt':
+                      text = text.replace('Persian',language)
+                      assert 'one '+language+' user request' in text
+                  if file.name == 'ProviderSetupView.kt':
+                      assert labels['ذخیره و ادامه'][idx] in text and labels['تست API'][idx] in text
+                  if re.search(r'[\u0600-\u06ff]|fa-IR|DIRECTION_RTL',text):
+                      raise ValueError('Untranslated source in '+str(file))
+                  if source != text:
+                      file.write_text(text)
+                      changed.append(file.name)
+          assert {'ProviderSetupView.kt','AlternativeProviderAgent.kt','AiProviderClient.kt','SkydiveCommandBar.kt'} <= set(changed)
+          print(language, 'localized', changed)
+          PYTHON
       - name: Install SDK
         run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
       - uses: gradle/actions/setup-gradle@v6
-      - run: ./gradlew --no-daemon assembleDebug
+      - run: chmod +x gradlew && ./gradlew --no-daemon assembleDebug
       - uses: actions/upload-artifact@v7
         with:
-          name: joyride-debug
+          name: joyride-localized-${{ inputs.lang }}-debug
           path: app/build/outputs/apk/debug/app-debug.apk
