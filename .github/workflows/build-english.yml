@@ -1,0 +1,36 @@
+name: Build English-Telugu APK
+on:
+  workflow_dispatch:
+    inputs:
+      lang:
+        description: Voice language
+        type: choice
+        options: [en-IN, te-IN]
+        default: en-IN
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Change language
+        env:
+          L: ${{ inputs.lang }}
+        run: |
+          A=kernel/service/src/inc/fun/joyride/skydive/AlternativeProviderAgent.kt
+          C=app/src/main/java/inc/fun/joyride/AiProviderClient.kt
+          sed -i "s/fa-IR/$L/g; s/Locale(\"fa\")/Locale(\"${L%-*}\")/" $A
+          if [ "$L" = te-IN ]; then N=Telugu; else N=English; fi
+          sed -i "s/one Persian user request/one $N user request/; s/brief natural Persian status/brief natural $N status/; s/concise and in Persian/concise and in $N/" $C
+          grep -n "$L" $A
+      - name: Install SDK
+        run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
+      - uses: gradle/actions/setup-gradle@v6
+      - run: ./gradlew --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v7
+        with:
+          name: joyride-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
